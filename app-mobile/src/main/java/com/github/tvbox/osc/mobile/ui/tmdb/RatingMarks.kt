@@ -25,7 +25,7 @@ import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
 import java.io.IOException
 import java.io.InputStream
 
-/** 豆瓣官方翠绿圆角「豆」字徽标，尺寸与 IMDb / Trakt / TMDB 评分图标完全对齐。 */
+/** 豆瓣官方翠绿圆角「豆」字徽标，尺寸与 IMDb / TMDB 评分图标完全对齐。 */
 @Composable
 internal fun DoubanLogoBadge(size: Dp, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(size * 0.24f)

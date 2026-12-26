@@ -83,6 +83,8 @@ data class RfwHomeCallbacks(
     val onSubPage: (Boolean) -> Unit = {},
     /** 长按接口按钮：强制重新拉取接口配置和首页（和原生首页长按 logo 一样） */
     val onRefreshApi: () -> Unit = {},
+    /** 长按站点胶囊：刷新当前站点数据 */
+    val onRefreshSite: () -> Unit = {},
 )
 
 /** 主题里声明了这个组件，就作为二级分类页（openCategory 打开） */
@@ -126,6 +128,7 @@ private fun dispatch(event: RfwEvent, state: HomeUiState, callbacks: RfwHomeCall
         "scrollToTop" -> nav.scrollToTop()
         "selectSkin" -> (args["id"] as? String)?.let(nav.selectSkin)
         "refreshApi" -> callbacks.onRefreshApi()
+        "refreshSite" -> callbacks.onRefreshSite()
         "showNativeAppBar" -> callbacks.onShowNativeAppBar()
         "selectType" -> (args["typeId"] as? String)?.let(callbacks.onSelectCategory)
         "selectFilter" -> {
@@ -469,7 +472,10 @@ private fun RfwHomeViewport(
     // 系统栏图标
     // 多风格主题按当前风格的 bg 定系统栏图标深浅
     val topBackdrop = ((skin.skin["bg"] as? Long) ?: compiled.topBackdrop)?.let { Color(it.toInt()) }
-    val uiStyle = if (state.recommend.isEmpty()) {
+    // 只有真正消费沉浸取色的主题（data.home.immersive）才按海报色定图标明暗；
+    // 其余主题（浅底 DIY 等）跟皮肤 bg / 主题底色走，否则沉浸默认深色会把浅底首页图标刷成白色看不见
+    val usesImmersive = remember(compiled) { compiled.theme.source.contains("immersive") }
+    val uiStyle = if (state.recommend.isEmpty() || !usesImmersive) {
         SystemUiStyle(
             top = blendBackdrop(topBackdrop, scheme.primary.copy(alpha = 0.18f).compositeOver(scheme.surface)),
             // 主题根节点写了实色背景（比如奶油色）时，导航条图标也跟着它定深浅
@@ -520,6 +526,8 @@ private fun RfwHomeViewport(
 
     val gridState = rememberLazyListState()
     val hazeState = rememberHazeState()
+    // 二级分类页独立采样状态：与首页共用会让分类页胶囊同时采到首页网格（两层 z=0 源叠画）
+    val categoryHazeState = rememberHazeState()
     val textDefaults = remember(scheme.onSurface) { materialBodyMedium(scheme.onSurface) }
     val iconDefaults = remember(scheme.surface) {
         RfwIconTheme(if (scheme.surface.luminance() < 0.5f) Color.White else Color(0xDD000000))
@@ -601,6 +609,7 @@ private fun RfwHomeViewport(
             ),
             LocalRfwScrollHost provides RfwScrollHost(
                 gridState = gridState,
+                selectedTypeId = state.selectedTypeId,
                 onNearEnd = {
                     val s = currentState
                     if (!s.loadingMore && s.listPhase == com.github.tvbox.osc.mobile.data.LoadPhase.Ready &&
@@ -619,7 +628,10 @@ private fun RfwHomeViewport(
             val pulse = refresh.pulse
             androidx.compose.foundation.layout.Box(
                 Modifier
-                    .hazeSource(hazeState)
+                    // 整页层 z=1：PeekGlass 是它的后代，Haze 默认 Behind 永不选祖先源、
+                    // 只选更低 z——胶囊实际采的是 PeekStickyGrid 网格层（z=0）+ 环境层（z=-1）。
+                    // 此前整页是唯一 z=0 源，胶囊选中集合为空，折射/磨砂从未生效（只有 tint+描边）。
+                    .hazeSource(hazeState, zIndex = 1f)
                     .then(
                         if (!gridless) Modifier else Modifier.graphicsLayer {
                             val p = pulse.value
@@ -631,6 +643,15 @@ private fun RfwHomeViewport(
                     ),
                 propagateMinConstraints = true,
             ) {
+                // 环境渐变 z=-1 源（主题根实色盖住它、视觉不变）：胶囊下方无海报时也有底可折射
+                androidx.compose.foundation.layout.Box(
+                    Modifier.matchParentSize().hazeSource(
+                        hazeState, zIndex = -1f,
+                        key = com.github.tvbox.osc.mobile.ui.theme.glass.HazeAmbientKey,
+                    ),
+                ) {
+                    com.github.tvbox.osc.mobile.ui.theme.glass.AmbientGlassBackground(Modifier.matchParentSize())
+                }
                 if (root == null) {
                     FProxy(Modifier.background(scheme.surface), null)
                 } else {
@@ -651,10 +672,33 @@ private fun RfwHomeViewport(
                         exit = androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it } +
                             androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(240)),
                     ) {
+                        val parentPeekHost = LocalRfwPeekHost.current
                         CompositionLocalProvider(
-                            LocalRfwScrollHost provides RfwScrollHost(gridState = categoryGrid, onNearEnd = LocalRfwScrollHost.current.onNearEnd),
+                            LocalRfwScrollHost provides RfwScrollHost(gridState = categoryGrid, onNearEnd = LocalRfwScrollHost.current.onNearEnd, selectedTypeId = state.selectedTypeId),
+                            LocalRfwPeekHost provides RfwPeekHost(
+                                onOpenRecommend = parentPeekHost.onOpenRecommend,
+                                onImmersivePage = parentPeekHost.onImmersivePage,
+                                placeholderColor = parentPeekHost.placeholderColor,
+                                onSurfaceVariant = parentPeekHost.onSurfaceVariant,
+                                hazeState = categoryHazeState,
+                                homeVisible = parentPeekHost.homeVisible,
+                                allowTrailerPreview = parentPeekHost.allowTrailerPreview,
+                            ),
                         ) {
-                            if (categoryRoot != null) RfwNode(categoryRoot)
+                            androidx.compose.foundation.layout.Box(
+                                Modifier.fillMaxSize().hazeSource(categoryHazeState, zIndex = 1f),
+                                propagateMinConstraints = true,
+                            ) {
+                                androidx.compose.foundation.layout.Box(
+                                    Modifier.matchParentSize().hazeSource(
+                                        categoryHazeState, zIndex = -1f,
+                                        key = com.github.tvbox.osc.mobile.ui.theme.glass.HazeAmbientKey,
+                                    ),
+                                ) {
+                                    com.github.tvbox.osc.mobile.ui.theme.glass.AmbientGlassBackground(Modifier.matchParentSize())
+                                }
+                                if (categoryRoot != null) RfwNode(categoryRoot)
+                            }
                         }
                     }
                 }

@@ -1,4 +1,4 @@
-rootProject.name = "Koreplay"
+rootProject.name = "YanPlay"
 include ':core'
 include ':app-mobile'
 include ':player'

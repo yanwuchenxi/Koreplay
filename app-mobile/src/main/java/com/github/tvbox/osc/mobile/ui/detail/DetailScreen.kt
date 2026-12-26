@@ -173,6 +173,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 import com.github.tvbox.osc.mobile.ui.wallpaper.secondaryTextColor
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
+import com.github.tvbox.osc.mobile.ui.theme.isLightTone
 import kotlinx.coroutines.launch
 
 /** 扩展插件登记的详情页签：插在「简介/剧情」和「推荐/快搜」之间 */
@@ -296,7 +297,7 @@ fun DetailScreen(
         lightIcons = when {
             wallpaperActive -> wallpaper.useLightText
             immersive -> ambientLightIcons
-            else -> scheme.background.isDarkTone()
+            else -> scheme.onSurface.isLightTone()
         },
     )
     // 有 TMDB 匹配时在「简介」后插入「剧情」

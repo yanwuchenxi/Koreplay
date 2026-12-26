@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.lightGlass
+
 import com.github.tvbox.osc.mobile.ui.theme.detailTitleFontSize
 import com.github.tvbox.osc.mobile.ui.theme.detailTitleLineHeight
 
@@ -165,7 +167,7 @@ internal fun ColumnScope.ModernIntroSheetContent(
             "导演" to info.director,
         ).filter { it.second.isNotBlank() }.forEach { (title, content) ->
             Spacer(Modifier.height(14.dp))
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.fill).padding(14.dp)) {
+            Column(Modifier.fillMaxWidth().lightGlass(RoundedCornerShape(14.dp), palette.fill, tintAlpha = 0.40f).padding(14.dp)) {
                 Text(title, color = palette.secondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 VodLinkText(text = stripHtml(content), fontSize = 14.5.sp, lineHeight = 22.sp, color = palette.label, onOpenLink = onOpenLink)

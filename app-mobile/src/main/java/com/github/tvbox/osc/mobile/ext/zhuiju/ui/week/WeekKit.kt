@@ -72,7 +72,7 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuPicture
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuPlatformBadge
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.zhuijuClickable
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.zhuijuOpenUrl
-import com.github.tvbox.osc.mobile.ext.zhuiju.ui.zhuijuTraktUrl
+import com.github.tvbox.osc.mobile.ext.zhuiju.ui.zhuijuTmdbUrl
 import com.github.tvbox.osc.mobile.ui.settings.settingsAccent
 import com.github.tvbox.osc.mobile.ui.settings.settingsOnWallpaper
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
@@ -129,7 +129,7 @@ internal fun Modifier.weekCard(c: WeekColors, shape: RoundedCornerShape = CardSh
 
 // ---------------------------------------------------------------- 顶栏
 
-/** 同步状态：已同步 / 同步中 / 待同步 / 同步失败 / 仅本机 */
+/** 顶栏状态胶囊：本机 / 刷新中 */
 internal data class WeekSync(val color: Color, val text: String)
 
 @Composable
@@ -663,7 +663,7 @@ internal fun EmptyDayCard(c: WeekColors, next: ZhuijuAirEntry?, onJump: (LocalDa
 
 /** 一部追更都没有 */
 @Composable
-internal fun EmptyFollows(c: WeekColors, connected: Boolean, onOpenTrakt: () -> Unit, modifier: Modifier = Modifier) {
+internal fun EmptyFollows(c: WeekColors, modifier: Modifier = Modifier) {
     Column(
         modifier.fillMaxWidth().weekCard(c, RoundedCornerShape(24.dp)).padding(horizontal = 24.dp, vertical = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -673,23 +673,12 @@ internal fun EmptyFollows(c: WeekColors, connected: Boolean, onOpenTrakt: () -> 
         Text("还没有追更的剧", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.text)
         Spacer(Modifier.height(8.dp))
         Text(
-            if (connected) "在剧集详情页的「追更」里添加，或者在 Trakt 上把剧加进待看，这里会按日历排好每一集。"
-            else "在剧集详情页的「追更」里添加，这里会按日历排好每一集。连接 Trakt 后，追更和看到哪一集在所有设备上保持一致。",
+            "在剧集详情页的「追更」里添加，这里会按日历排好每一集。追更保存在本机。",
             fontSize = 13.sp,
             lineHeight = 20.sp,
             color = c.secondary,
             textAlign = TextAlign.Center,
         )
-        if (!connected) {
-            Spacer(Modifier.height(18.dp))
-            Text(
-                "连接 Trakt",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = c.onAccent,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(c.accent).clickable(onClick = onOpenTrakt).padding(horizontal = 22.dp, vertical = 10.dp),
-            )
-        }
     }
 }
 
@@ -710,7 +699,7 @@ internal class WeekActions(
     val onMarkNext: (ZhuijuFollow) -> Unit,
 )
 
-/** 长按操作：接着看 / 标记已看 / 换站源 / 剧集资料 / 在 Trakt 打开 / 取消追更 */
+/** 长按操作：接着看 / 标记已看 / 换站源 / 剧集资料 / 在 TMDB 打开 / 取消追更 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WeekActionSheet(
@@ -750,11 +739,11 @@ internal fun WeekActionSheet(
                 }
                 SheetRow(Icons.Rounded.SwapHoriz, "换站源") { onDismiss(); onOpenSearch(follow.title) }
                 SheetRow(Icons.Rounded.Info, "剧集资料") { onDismiss(); onOpenTmdb(follow) }
-                SheetRow(Icons.AutoMirrored.Rounded.OpenInNew, "在 Trakt 打开") { onDismiss(); zhuijuOpenUrl(context, zhuijuTraktUrl(follow)) }
+                SheetRow(Icons.AutoMirrored.Rounded.OpenInNew, "在 TMDB 打开") { onDismiss(); zhuijuOpenUrl(context, zhuijuTmdbUrl(follow)) }
                 SheetRow(Icons.Rounded.DeleteOutline, "取消追更", scheme.error) {
                     onDismiss()
-                    val removed = ZhuijuFollowStore.tryRemoveLocal(follow.key)
-                    Toast.makeText(context, if (removed) "本机已取消追更" else "未能保存取消操作", Toast.LENGTH_SHORT).show()
+                    ZhuijuFollowStore.remove(follow.key)
+                    Toast.makeText(context, "已取消追更", Toast.LENGTH_SHORT).show()
                 }
             }
         }

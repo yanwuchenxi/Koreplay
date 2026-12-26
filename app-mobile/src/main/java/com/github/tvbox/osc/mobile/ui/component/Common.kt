@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.component
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.lightGlass
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,9 +61,7 @@ fun SectionCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(RadiusLg))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(RadiusLg)),
+            .lightGlass(RoundedCornerShape(RadiusLg), MaterialTheme.colorScheme.surfaceContainer),
         content = content,
     )
 }
@@ -157,4 +157,18 @@ fun StateHint(
             action()
         }
     }
+}
+
+/**
+ * 海报标题防断行：Android 断行算法遇到「[中字]MIDA-635」这类后段不可断的串，
+ * 会回溯到中/字之间断行（「[中」/「字]MIDA-635」），看着像宽度被限窄。
+ * 给标题开头的括号段+紧跟的番号串字符间插 word joiner，使其整体不可断，
+ * 要么整段在第一行、要么整段下移，不在括号中间断。
+ */
+fun posterTitleNoBreak(title: String): String {
+    val match = Regex("""^\s*(\[[^\]]{1,12}\]|【[^】]{1,12}】)\s*([A-Za-z0-9][A-Za-z0-9\-_]{2,})""").find(title)
+        ?: return title
+    val head = match.value
+    val joined = head.replace(" ", "").toList().joinToString("\u2060")
+    return joined + title.substring(match.range.last + 1)
 }

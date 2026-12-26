@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.lightGlass
+
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -120,7 +122,7 @@ private fun HistoryRow(item: HistoryItem, first: Boolean, last: Boolean, onOpen:
     val palette = modernPalette()
     val top = if (first) 14.dp else 0.dp
     val bottom = if (last) 14.dp else 0.dp
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(palette.card)) {
+    Column(Modifier.fillMaxWidth().lightGlass(RoundedCornerShape(top, top, bottom, bottom), palette.card)) {
         Row(Modifier.fillMaxWidth().rowClick(onClick = onOpen).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(width = 60.dp, height = 80.dp).clip(RoundedCornerShape(8.dp))) {
                 ModernPoster(item.vodInfo.pic, item.vodInfo.name, Modifier.fillMaxSize(), iconSize = 18.dp)

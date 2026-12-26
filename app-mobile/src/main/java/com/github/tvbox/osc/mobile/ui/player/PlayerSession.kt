@@ -86,6 +86,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     private val media3Available get() = com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("media3")
     private val ijkAvailable get() = com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ijk")
+    private val mpvAvailable get() = com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("mpv")
+    val engineLabel: String get() = when (engine) { 1 -> "IJK"; 3 -> "MPV"; else -> "EXO" }
     private fun xyz.doikki.videoplayer.player.AbstractPlayer?.installedExo(): ExoPlayer? =
         if (media3Available) this as? ExoPlayer else null
 
@@ -105,6 +107,13 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     private var subtitleGeneration = 0
     internal var externalSubtitleUrl by mutableStateOf("")
         private set
+
+    /** 当前挂载的在线字幕名（空 = 没挂在线字幕），字幕面板据此标选中 */
+    internal var onlineSubtitleName by mutableStateOf("")
+        private set
+
+    /** 本集已自动搜过在线字幕的记忆键，防 bindSubtitle 重复触发联网 */
+    private var autoOnlineSubtitleTriedKey: String? = null
     internal val externalTextTracks: List<ExternalSubtitle>
         get() = request?.let { active ->
             active.externalSubtitles.ifEmpty {
@@ -517,9 +526,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     /** 起播：同一个 videoView 反复换地址，不新建实例 */
     fun play(request: PlayRequest) {
-        val capability = if (engine == 1) "ijk" else "media3"
+        val capability = when (engine) { 1 -> "ijk"; 3 -> "mpv"; else -> "media3" }
         if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability(capability)) {
-            message = "尚未安装 ${if (engine == 1) "IJK" else "Exo"} 插件，请到设置的插件管理中自行安装。"
+            message = "尚未安装 $engineLabel 插件，请到设置的插件管理中自行安装。"
             Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
             return
         }
@@ -578,7 +587,17 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         ) {
             resumePosition = videoView.currentPosition
         }
-        PlayerHelper.updateCfg(videoView)
+        try {
+            PlayerHelper.updateCfg(videoView)
+        } catch (error: Throwable) {
+            // 内核插件加载失败（如 mpv native 缺失）回退 EXO，不闪退
+            if (engine == 2) throw error
+            android.util.Log.e("PlayerSession", "engine $engine init failed, fallback EXO", error)
+            engine = 2
+            Hawk.put(HawkConfig.PLAY_TYPE, 2)
+            message = "该内核加载失败，已切换 EXO"
+            PlayerHelper.updateCfg(videoView)
+        }
         activeRender = PlaybackPrefs.render
         // 换成 SurfaceView 后左右翻转失效，状态也一起清掉
         if (!canMirror && mirrored) {
@@ -618,11 +637,32 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         videoView.setProgressKey(progressKey(request))
         android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         val playHeaders = HashMap(request.headers)
-        if (!request.preloadCacheKey.isNullOrBlank() && engine != 1 && media3Available) {
+        if (!request.preloadCacheKey.isNullOrBlank() && engine == 2 && media3Available) {
             playHeaders[NextEpisodePrecacheBridge.HEADER_CACHE_KEY] = request.preloadCacheKey
         }
-        videoView.setUrl(request.url, playHeaders)
-        videoView.start()
+        // MPV 预缓存命中：播本地清单（前段分片本地、其余远程），首帧不走网络
+        val mpvLocalPlaylist = if (engine == 3) {
+            MpvHlsPrecache.localPlaylist(appContext, request.preloadCacheKey)
+        } else null
+        if (mpvLocalPlaylist != null) {
+            PlaybackEventLog.log("MPV 预缓存命中本地清单")
+        }
+        videoView.setUrl(
+            if (mpvLocalPlaylist != null) "file://" + mpvLocalPlaylist.absolutePath else request.url,
+            playHeaders,
+        )
+        try {
+            videoView.start()
+        } catch (error: Throwable) {
+            if (engine == 2) throw error
+            android.util.Log.e("PlayerSession", "engine $engine start failed, fallback EXO", error)
+            engine = 2
+            Hawk.put(HawkConfig.PLAY_TYPE, 2)
+            message = "该内核加载失败，已切换 EXO"
+            releasePlayer()
+            play(request)
+            return
+        }
         attachSeamlessListener()
         // start() 已创建视频层，按实际渲染方式选择弹幕绘制线程。
         (danmakuView as? FrameDanmakuView)?.setSurfaceMode(videoView.surfaceView != null)
@@ -992,8 +1032,12 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         }
         if (kind == TrackKind.Subtitle) {
             externalSubtitleUrl = ""
+            onlineSubtitleName = ""
+            autoOnlineSubtitleTriedKey = "manual:" + onlineSubtitleKey()
             subtitleView.reset()
             subtitleOn = true
+            // mpv/libass 自渲染内挂字幕：选内挂轨时恢复内挂渲染（外挂渲染已随 external 清空关闭）
+            if (engine == 3) player.setEmbeddedSubtitleEnabled(true)
             updateSubtitleVisibility()
         }
         main.postDelayed({
@@ -1007,6 +1051,11 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     /** 字幕开关：内挂只切显示，外挂字幕走 SimpleSubtitleView */
     fun showSubtitle(show: Boolean) {
         subtitleOn = show
+        if (!show) autoOnlineSubtitleTriedKey = "manual:" + onlineSubtitleKey()
+        // mpv 内挂字幕由 libass 自渲染，关字幕/开外挂时都要关内挂轨防双字幕
+        if (engine == 3) {
+            videoView.mediaPlayer?.setEmbeddedSubtitleEnabled(show && externalSubtitleUrl.isBlank())
+        }
         updateSubtitleVisibility()
         if (show && externalSubtitleUrl.isBlank()) {
             val internal = tracks(TrackKind.Subtitle)
@@ -1452,7 +1501,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         cacheKey: String?,
         cachedBytes: Long,
     ): Boolean {
-        if (!media3Available || engine == 1) return false
+        if (!media3Available || engine != 2) return false
         val exo = videoView.mediaPlayer.installedExo() ?: return false
         if (playState == VideoView.STATE_IDLE || playState == VideoView.STATE_ERROR || playState == VideoView.STATE_PREPARING) {
             return false
@@ -1673,8 +1722,13 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             }
         }
         val external = externalSubtitleUrl
-        val externalPgs = media3Available && player is ExoPlayer && isPgsSubtitle(external)
-        if (external.isNotBlank() && !externalPgs && firstBind) selectExternalSubtitle(external)
+        // 在线字幕记忆优先于源外挂：是用户上次亲手选的；直播/纯音频不参与
+        val rememberedMounted = firstBind && mountRememberedOnlineSubtitle(external)
+        val externalPgs = !rememberedMounted && media3Available && player is ExoPlayer &&
+            isPgsSubtitle(external)
+        if (!rememberedMounted && external.isNotBlank() && !externalPgs && firstBind) {
+            selectExternalSubtitle(external)
+        }
         if (ijkAvailable && player is IjkMediaPlayer) {
             player.setOnTimedTextListener { _, text ->
                 val body = text?.text ?: return@setOnTimedTextListener
@@ -1696,16 +1750,144 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             if (externalPgs) player.setExternalPgsSubtitle(external)
         }
         val internal = tracks(TrackKind.Subtitle).isNotEmpty()
-        if (firstBind) subtitleOn = internal || external.isNotBlank()
+        if (firstBind) {
+            subtitleOn = internal || external.isNotBlank() || onlineSubtitleName.isNotBlank()
+            // 完全无字幕且开了自动搜索：后台搜第一条时长匹配的简体，失败静默不打扰播放
+            if (!internal && external.isBlank() && !rememberedMounted) {
+                maybeAutoSearchOnlineSubtitle()
+            }
+        }
         updateSubtitleVisibility()
     }
 
     internal fun selectExternalSubtitle(url: String) {
+        // 外挂/在线字幕优先：关 mpv 内挂轨防双字幕（其他内核无操作）
+        videoView.mediaPlayer?.setEmbeddedSubtitleEnabled(false)
         externalSubtitleUrl = url
+        onlineSubtitleName = ""
+        // 用户已手动选字幕：取消本集待完成的自动搜索/记忆重下，避免回来覆盖手动选择
+        autoOnlineSubtitleTriedKey = "manual:" + onlineSubtitleKey()
         subtitleView.text = ""
-        subtitleView.setSubtitlePath(url)
+        // 字幕引擎本地分支按文件路径读（new File(path)），file:// 须剥成裸路径才找得到
+        subtitleView.setSubtitlePath(url.removePrefix("file://"))
         subtitleOn = true
         updateSubtitleVisibility()
+    }
+
+    /** 片名（title 形如「片名 · 集名」） */
+    private fun subtitleShowName(): String = title.substringBefore(" · ").trim()
+
+    private fun subtitleEpisodeName(): String =
+        // title 里的集名随起播/无缝衔播同步更新，episodeTitle 在衔播瞬间可能还是上一集
+        title.substringAfter(" · ", "").trim().ifBlank { episodeTitle }
+
+    private fun onlineSubtitleKey(): String =
+        OnlineSubtitleStore.keyFor(subtitleShowName(), subtitleEpisodeName(), onlineSubtitleCode())
+
+    /** 在线搜索面板的默认关键词：番号优先，认不出用片名（剧集带 E集数） */
+    internal fun onlineSubtitleKeyword(): String =
+        OnlineSubtitles.defaultKeyword(subtitleShowName(), subtitleEpisodeName(), onlineSubtitleCode())
+
+    /**
+     * 当前片认出的番号（认不出为 null），面板提示、结果排序与记忆键用。
+     * 标题里没有番号时多路兜底：详情字段（vod_id/备注/状态/简介/演员/导演）
+     * → 播放地址与原始页面 URL → 封面 URL → 集名。
+     */
+    internal fun onlineSubtitleCode(): String? {
+        val entry = request?.historyEntry
+        return SubtitleCode.extractFrom(
+            listOf(
+                subtitleShowName(),
+                entry?.id, entry?.name, entry?.note, entry?.state,
+                entry?.des, entry?.actor, entry?.director,
+                request?.url, request?.origin?.pageUrl, request?.origin?.click,
+                mediaPoster, entry?.pic,
+                subtitleEpisodeName(),
+            ),
+        )
+    }
+
+    /** 挂载已下载的在线字幕文件，并按设置记住同片同集的选择 */
+    internal fun applyOnlineSubtitle(item: OnlineSubtitleItem, file: java.io.File) {
+        val key = onlineSubtitleKey()
+        selectExternalSubtitle("file://" + file.absolutePath)
+        onlineSubtitleName = item.label
+        autoOnlineSubtitleTriedKey = key
+        if (PlaybackPrefs.onlineSubtitleAutoMount) {
+            OnlineSubtitleStore.save(key, item, file)
+        }
+    }
+
+    /**
+     * 起播自动挂载上次选的在线字幕。返回 true 表示已处理（立即挂上或已启动重下），
+     * 调用方据此跳过源外挂与自动搜索。直播/纯音频/关了自动挂载时返回 false。
+     */
+    private fun mountRememberedOnlineSubtitle(fallbackExternal: String): Boolean {
+        if (!PlaybackPrefs.onlineSubtitleAutoMount) return false
+        if (request?.isLive == true || request?.audioOnly == true) return false
+        if (subtitleShowName().isEmpty()) return false
+        val key = onlineSubtitleKey()
+        val remembered = OnlineSubtitleStore.load(key) ?: return false
+        autoOnlineSubtitleTriedKey = key
+        val file = java.io.File(remembered.filePath)
+        if (file.isFile && file.length() > 0) {
+            selectExternalSubtitle("file://" + file.absolutePath)
+            onlineSubtitleName = remembered.label
+            autoOnlineSubtitleTriedKey = key
+            return true
+        }
+        if (remembered.sourceUrl.isBlank()) return false
+        // 缓存被系统清掉：按原地址重下，回来时确认还是同一集且用户没改选别的字幕
+        ioScope.launch {
+            val downloaded = runCatching {
+                OnlineSubtitles.download(appContext, remembered.asItem())
+            }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+            }.getOrNull()
+            main.post {
+                if (autoOnlineSubtitleTriedKey != key || onlineSubtitleKey() != key) return@post
+                if (downloaded != null) {
+                    applyOnlineSubtitle(remembered.asItem(), downloaded)
+                } else if (fallbackExternal.isNotBlank() && !isPgsSubtitle(fallbackExternal)) {
+                    // 重下失败退回源外挂字幕，别让这一集没字幕
+                    selectExternalSubtitle(fallbackExternal)
+                }
+            }
+        }
+        return true
+    }
+
+    /** 无字幕时自动在线搜索：只挂第一条简体且时长匹配的，搜不到/失败都静默 */
+    private fun maybeAutoSearchOnlineSubtitle() {
+        if (!PlaybackPrefs.onlineSubtitleAutoSearch) return
+        if (request?.isLive == true || request?.audioOnly == true) return
+        val keyword = onlineSubtitleKeyword()
+        // 无缝衔播时 duration 字段在 bindSubtitle 之后才刷新，直接读播放器的当前时长
+        val videoDuration = videoView.duration.coerceAtLeast(0L).takeIf { it > 0 } ?: duration
+        if (keyword.isEmpty() || videoDuration <= 0) return
+        val key = onlineSubtitleKey()
+        if (autoOnlineSubtitleTriedKey == key) return
+        autoOnlineSubtitleTriedKey = key
+        ioScope.launch {
+            val item = runCatching {
+                OnlineSubtitles.bestAutoPick(
+                        OnlineSubtitles.search(keyword), videoDuration, onlineSubtitleCode(),
+                    )
+            }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+            }.getOrNull() ?: return@launch
+            val file = runCatching { OnlineSubtitles.download(appContext, item) }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                }.getOrNull() ?: return@launch
+            main.post {
+                if (autoOnlineSubtitleTriedKey == key && onlineSubtitleKey() == key &&
+                    externalSubtitleUrl.isBlank()
+                ) {
+                    applyOnlineSubtitle(item, file)
+                }
+            }
+        }
     }
 
     private fun isPgsSubtitle(uri: String): Boolean =
@@ -1722,6 +1904,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         subtitleGeneration++
         boundSubtitlePlayer = null
         externalSubtitleUrl = ""
+        onlineSubtitleName = ""
         subtitleOn = false
         subtitleView.reset()
         exoSubtitleView.clear()
@@ -2076,7 +2259,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         val size = videoView.videoSize
         val videoLabel = tracks(TrackKind.Video).firstOrNull { it.selected }?.label().orEmpty()
         return listOf(
-            "内核" to if (engine == 1) "IJK" else "EXO",
+            "内核" to engineLabel,
             "分辨率" to if (size != null && size.size >= 2) "${size[0]}x${size[1]}" else "未知",
             "视轨" to videoLabel.ifBlank { "默认" },
             "音轨" to (tracks(TrackKind.Audio).size.toString() + " 条"),
@@ -2105,7 +2288,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                 pm.getPackageInfo(pkg, 0).let { "${it.versionName} (${it.longVersionCode})" }
             } catch (e: Exception) { "未知" })
             .append('\n')
-        builder.append("【播放内核】").append(if (engine == 1) "IJK" else "EXO")
+        builder.append("【播放内核】").append(engineLabel)
         when {
             media3Available && player is ExoPlayer -> builder
                 .append("，音频解码 ").append(player.describeAudioDecodeMode())

@@ -1,5 +1,9 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.lightGlass
+import com.github.tvbox.osc.mobile.ui.theme.isGlassUi
+import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -46,13 +50,20 @@ fun ModernNavBar(
 ) {
     val palette = modernPalette()
     val titleAlpha by animateFloatAsState(if (collapsed) 1f else 0f, tween(180), label = "navTitle")
-    Column(Modifier.fillMaxWidth().background(palette.canvas)) {
+    // 玻璃模式：顶栏悬浮玻璃胶囊，状态栏下透出环境渐变；经典模式实色画布
+    Column(Modifier.fillMaxWidth().background(if (isGlassUi()) androidx.compose.ui.graphics.Color.Transparent else palette.canvas)) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
                 .height(52.dp)
-                .padding(horizontal = 10.dp),
+                .then(
+                    if (isGlassUi()) Modifier.lightGlass(
+                        RoundedCornerShape(26.dp), palette.card, tintAlpha = 0.46f,
+                    ) else Modifier,
+                )
+                .padding(horizontal = 6.dp),
         ) {
             ModernIconButton(
                 ModernIcons.Back,

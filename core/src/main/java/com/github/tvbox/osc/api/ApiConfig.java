@@ -217,7 +217,10 @@ public class ApiConfig {
             return;
         }
         // The script catalog is regenerated at the same URL whenever custom sources change.
+        // 本地文件配置现读原文件：不走无期限缓存，改原文件重启/切换即生效，
+        // 文件删除时明确报错，不静默回退旧缓存。
         final boolean allowCachedConfig = !LocalConfigSources.SCRIPT_CATALOG_URL.equals(apiUrl)
+                && !LocalConfigSources.isLocalAddress(apiUrl)
                 && !LocalConfigSources.isManaged(App.getInstance(), apiUrl);
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
         if (useCache && allowCachedConfig && cache.exists()) {
@@ -299,7 +302,8 @@ public class ApiConfig {
             return;
         }
         final String liveApiUrl = apiUrl;
-        final boolean managedLocal = com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), liveApiUrl);
+        final boolean managedLocal = com.github.tvbox.osc.util.LocalConfigSources.isLocalAddress(liveApiUrl)
+                || com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), liveApiUrl);
         String liveApiConfigUrl = configUrl(liveApiUrl);
         final String liveConfigKey = TempKey;
         File live_cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(liveApiUrl));
@@ -415,8 +419,9 @@ public class ApiConfig {
                     response = client.newCall(request).execute();
                     if (!response.isSuccessful()) {
                         error = "HTTP " + response.code();
-                        if (com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), apiUrl)) {
-                            error = "本地配置读取失败，请检查原文件和读取授权（" + error + "）";
+                        if (com.github.tvbox.osc.util.LocalConfigSources.isLocalAddress(apiUrl)
+                                || com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), apiUrl)) {
+                            error = "本地配置读取失败，请检查原文件是否存在和读取授权（" + error + "）";
                         }
                     } else if (response.body() == null) {
                         error = "empty body";
@@ -430,6 +435,9 @@ public class ApiConfig {
                 } catch (Throwable th) {
                     error = th.getMessage();
                     if (TextUtils.isEmpty(error)) error = th.toString();
+                    if (com.github.tvbox.osc.util.LocalConfigSources.isLocalAddress(apiUrl)) {
+                        error = "本地配置读取失败，请检查原文件是否存在和读取授权（" + error + "）";
+                    }
                 } finally {
                     if (response != null) closeQuietly(response.body());
                 }
@@ -561,6 +569,11 @@ public class ApiConfig {
     }
 
     private void loadJar(boolean useCache, String spider, LoadConfigCallback callback, int retryCount) {
+        // 顶层 spider 字段是 .py（py 源包口径）时不是 jar，跳过不报错
+        if (spider != null && spider.toLowerCase().contains(".py")) {
+            callback.success();
+            return;
+        }
         String[] urls = spider.split(";md5;");
         String jarUrl = urls[0];
         final boolean managedLocal = com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), jarUrl);
@@ -774,7 +787,7 @@ public class ApiConfig {
                 ? infoJson.getAsJsonArray("rules") : null,
                 infoJson.has("ads") && infoJson.get("ads").isJsonArray() ? infoJson.getAsJsonArray("ads") : null);
         // spider
-        spider = DefaultConfig.safeJsonString(infoJson, "spider", "");
+        spider = resolveConfigPath(apiUrl, DefaultConfig.safeJsonString(infoJson, "spider", ""));
         jarCache = DefaultConfig.safeJsonString(infoJson, "jarCache", "true");
         danmaku = DefaultConfig.safeJsonString(infoJson, "danmaku", "");
         // 点播接口自带的直播
@@ -796,20 +809,20 @@ public class ApiConfig {
             sb.setKey(siteKey);
             sb.setName(obj.has("name")?obj.get("name").getAsString().trim():siteKey);
             sb.setType(obj.get("type").getAsInt());
-            sb.setApi(obj.get("api").getAsString().trim());
+            sb.setApi(resolveConfigPath(apiUrl, obj.get("api").getAsString().trim()));
             sb.setSearchable(DefaultConfig.safeJsonInt(obj, "searchable", 1));
             sb.setQuickSearch(DefaultConfig.safeJsonInt(obj, "quickSearch", 1));
             sb.setPush(DefaultConfig.safeJsonInt(obj, "push", 0));
             sb.setIndexs(DefaultConfig.safeJsonInt(obj, "indexs", 0));
             sb.setChangeable(DefaultConfig.safeJsonInt(obj, "changeable", 1));
-            if(siteKey.startsWith("py_")){
+            if(siteKey.startsWith("py_") || siteKey.endsWith("_py")){
                 sb.setFilterable(1);
             }else {
                 sb.setFilterable(DefaultConfig.safeJsonInt(obj, "filterable", 1));
             }
             sb.setPlayerUrl(DefaultConfig.safeJsonString(obj, "playUrl", ""));
-            sb.setExt(DefaultConfig.safeJsonString(obj, "ext", ""));
-            sb.setJar(DefaultConfig.safeJsonString(obj, "jar", ""));
+            sb.setExt(resolveConfigPath(apiUrl, DefaultConfig.safeJsonString(obj, "ext", "")));
+            sb.setJar(resolveConfigPath(apiUrl, DefaultConfig.safeJsonString(obj, "jar", "")));
             sb.setPlayerType(DefaultConfig.safeJsonInt(obj, "playerType", -1));
             sb.setCategories(DefaultConfig.safeJsonStringList(obj, "categories"));
             sb.setTimeout(DefaultConfig.safeJsonInt(obj, "timeout", 0));
@@ -1201,7 +1214,7 @@ public class ApiConfig {
         LinkedHashSet<String> keys = new LinkedHashSet<>();
         for (SourceBean bean : getSourceBeanList()) {
             String api = bean.getApi();
-            if (api != null && api.contains(".py")) keys.add(bean.getKey());
+            if (isPySite(bean.getKey(), bean.getType(), api)) keys.add(bean.getKey());
         }
         for (Map.Entry<String, JsonObject> entry : liveSiteMap.entrySet()) {
             String api = DefaultConfig.safeJsonString(entry.getValue(), "api", "");
@@ -1551,6 +1564,12 @@ public class ApiConfig {
     }
 
     public Spider getCSP(SourceBean sourceBean) {
+        // 数据库源：type:3 api:csp_DbReader ext=db 路径（空 ext 扫描本地 db 目录）
+        if ("csp_DbReader".equals(sourceBean.getApi())) {
+            currentPyKey = sourceBean.getKey();
+            pyLoader().setRecentPyKey(currentPyKey);
+            return pyLoader().getSpider(sourceBean.getKey(), "builtin://db_reader", sourceBean.getExt());
+        }
         if (nodeSpiderFactory != null && isNodeJsSource(sourceBean)) {
             currentPyKey = "";
             return nodeSpiderFactory.create(sourceBean);
@@ -1559,7 +1578,7 @@ public class ApiConfig {
             currentPyKey = "";
             return jsLoader().getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
         }
-        else if (sourceBean.getApi().contains(".py")) {
+        else if (isPySite(sourceBean.getKey(), sourceBean.getType(), sourceBean.getApi())) {
             currentPyKey = sourceBean.getKey();
             pyLoader().setRecentPyKey(currentPyKey);
             return pyLoader().getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt());
@@ -2138,6 +2157,61 @@ public class ApiConfig {
         return content.replace("clan://localhost/", fix).replace("file://", fix);
     }
 
+    /** 配置所在目录（clan/http/file 统一成可拼接的基地址，以 / 结尾） */
+    static String configBaseDir(String apiUrl) {
+        if (apiUrl == null) return "";
+        String u = apiUrl.trim().replace("file://", "clan://localhost/");
+        int semi = u.indexOf(";pk;");
+        if (semi > 0) u = u.substring(0, semi);
+        int q = u.indexOf('?');
+        if (q > 0) u = u.substring(0, q);
+        int slash = u.lastIndexOf('/');
+        return slash >= 0 ? u.substring(0, slash + 1) : "";
+    }
+
+    /**
+     * 相对路径（./py/xxx.py、../、py/xxx.py）按配置所在目录解析；
+     * clan 本地目录保持 clan 形式（PythonSpider 再转本机文件服务实际端口），
+     * 绝对地址/类名原样返回。ext 只在像路径时解析，JSON/普通字符串不动。
+     */
+    static String resolveConfigPath(String apiUrl, String value) {
+        if (value == null) return "";
+        String v = value.trim();
+        if (v.isEmpty() || v.startsWith("{") || v.startsWith("[")) return v;
+        if (v.contains("://") || v.startsWith("/") || v.startsWith("img+")) return v;
+        boolean relative = v.startsWith("./") || v.startsWith("../")
+                || v.matches("(?i).+\\.(py|js|jar|json|txt|db)(\\?.*)?$");
+        if (!relative) return v;
+        String base = configBaseDir(apiUrl);
+        if (base.isEmpty()) return v;
+        // 规范化 ./ ../ 段
+        java.util.Deque<String> parts = new java.util.ArrayDeque<>();
+        for (String seg : (base + v).split("/")) {
+            if (seg.equals(".") || seg.isEmpty()) {
+                if (parts.isEmpty() && seg.isEmpty()) parts.addLast("");
+                continue;
+            }
+            if (seg.equals("..")) {
+                if (parts.size() > 1) parts.pollLast();
+                continue;
+            }
+            parts.addLast(seg);
+        }
+        String joined = String.join("/", parts);
+        // clan:// 被 split 吃掉一个斜杠，补回
+        joined = joined.replaceFirst("^(clan|https?):/([^/])", "$1://$2");
+        return joined;
+    }
+
+    /** py 源判定：api 带 .py，或 type:3 且 key 是 py_ 前缀 / _py 后缀（155 源包口径） */
+    static boolean isPySite(String key, int type, String api) {
+        String a = api == null ? "" : api.toLowerCase();
+        if (a.contains(".py")) return true;
+        if (type != 3 || a.contains(".js")) return false;
+        String k = key == null ? "" : key.toLowerCase();
+        return k.startsWith("py_") || k.endsWith("_py");
+    }
+
     String fixContentPath(String url, String content) {
         if (content.contains("\"./") || content.contains("\"../")) {
             url=url.replace("file://","clan://localhost/");
@@ -2197,5 +2271,32 @@ public class ApiConfig {
         currentLivePyKey = "";
         currentLiveSpider = "";
         clearLoader();
+    }
+
+    /**
+     * 长按站点胶囊刷新：失效该站 spider 实例与源文件缓存，下次取源重新读取
+     * 本地 py/js 源文件并 init，修改源文件后无需重启即可生效。
+     * py/js 的实例表是全局的（依赖实例也在里面），按类型整表失效；
+     * jar 只失效实例、保留类加载器（主 jar 不能丢，改 jar 文件走强制刷新接口）。
+     * 同时清 homeContent/ext 运行时缓存，否则首页会直接吃旧分类缓存不调新源。
+     * 调用方应在 IO 线程执行（销毁实例/删缓存文件可能阻塞）。
+     */
+    public void invalidateSpider(String key) {
+        SourceBean source = TextUtils.isEmpty(key) ? null : getSource(key);
+        com.github.tvbox.osc.viewmodel.SourceViewModel.clearRuntimeCache();
+        synchronized (warmedSearchSpiderKeys) {
+            warmedSearchSpiderKeys.clear();
+        }
+        if (source == null) return;
+        String api = source.getApi() == null ? "" : source.getApi();
+        if ("csp_DbReader".equals(api) || isPySite(source.getKey(), source.getType(), api)) {
+            currentPyKey = "";
+            if (pyLoader != null) pyLoader.invalidate(key);
+        } else if (api.endsWith(".js") || api.contains(".js?")) {
+            if (jsLoader != null) jsLoader.invalidate();
+            FileUtils.clearJsSourceCache();
+        } else if (!isNodeJsSource(source) && jarLoader != null) {
+            jarLoader.invalidateSpiders();
+        }
     }
 }

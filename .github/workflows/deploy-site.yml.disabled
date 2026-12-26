@@ -1,3 +1,4 @@
+# YanPlay: disabled (upstream site sync). Re-enable only after adapting to Li-owned repos.
 name: Deploy latest Koreplay website
 run-name: Deploy latest Koreplay website by @${{ github.actor }}
 
@@ -24,7 +25,7 @@ jobs:
     environment: release
     env:
       GH_TOKEN: ${{ github.token }}
-      PUBLIC_SITE_REPOSITORY: ingriddaleusag-dotcom/Koreplay-site
+      PUBLIC_SITE_REPOSITORY: yanwuchenxi/YanPlay-market
     steps:
       - name: Require main branch
         env:
@@ -64,6 +65,6 @@ jobs:
       - name: Publish verified Android domain association
         env:
           PUBLIC_APP_LINKS_DEPLOY_KEY: ${{ secrets.PUBLIC_APP_LINKS_DEPLOY_KEY }}
-        run: python3 tools/ci/sync-app-links.py --public-repo ingriddaleusag-dotcom/ingriddaleusag-dotcom.github.io --source website-domain
+        run: python3 tools/ci/sync-app-links.py --public-repo yanwuchenxi/yanwuchenxi.github.io --source website-domain
       - name: Add site URL to run summary
-        run: 'echo "Official site: https://ingriddaleusag-dotcom.github.io/Koreplay-site/" >> "$GITHUB_STEP_SUMMARY"'
+        run: 'echo "Official site: https://yanwuchenxi.github.io/YanPlay-market/" >> "$GITHUB_STEP_SUMMARY"'

@@ -26,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -76,11 +75,7 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuSourceSnapshot
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuAirPhrase
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuCleanTitle
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuCountdown
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuth
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuthState
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.traktKey
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAvailability
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuIdentityKey
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuImage
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuPill
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuPlatformBadge
@@ -118,7 +113,6 @@ fun ZhuijuFollowCard(
     knownTmdbId: Int?,
     style: ZhuijuStyle,
     showKey: String,
-    onConnectTrakt: (() -> Unit)?,
     allowSearch: Boolean = !vodId.isNullOrEmpty(),
 ) {
     var resolve by remember(showKey, knownTmdbId) { mutableStateOf<Resolve>(Resolve.Loading) }
@@ -148,7 +142,7 @@ fun ZhuijuFollowCard(
         SearchBlock(
             style = style,
             title = title,
-            hint = if (current == Resolve.NotMatched) "没自动匹配到「$title」，在 Trakt 上搜一下" else "在 Trakt 上搜，选对应的剧",
+            hint = if (current == Resolve.NotMatched) "没自动匹配到「$title」，在 TMDB 上搜一下" else "在 TMDB 上搜，选对应的剧",
             isMovieHint = isMovieHint,
             onCancel = if (current is Resolve.Matched) ({ searching = false }) else null,
             onPick = { picked ->
@@ -175,7 +169,6 @@ fun ZhuijuFollowCard(
                 showKey = showKey,
                 canChange = allowSearch,
                 onChange = { searching = true },
-                onConnectTrakt = onConnectTrakt,
             )
         }
     }
@@ -194,22 +187,18 @@ private fun FollowBody(
     showKey: String,
     canChange: Boolean,
     onChange: () -> Unit,
-    onConnectTrakt: (() -> Unit)?,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val follows by ZhuijuFollowStore.follows.collectAsStateWithLifecycle()
-    val sync by TraktSync.status.collectAsStateWithLifecycle()
-    val auth by TraktAuth.state.collectAsStateWithLifecycle()
     val nowPlaying by ZhuijuNowPlaying.state.collectAsStateWithLifecycle()
-    val connected = auth is TraktAuthState.Connected || TraktAuth.isConnected
 
     val follow = follows.firstOrNull { it.isMovie == isMovie && it.tmdbId == tmdbId.toString() }
         ?: follows.firstOrNull { f -> f.isMovie == isMovie && f.tmdbId == null && !vodId.isNullOrEmpty() && !sourceKey.isNullOrEmpty() && f.bindings.any { it.vodId == vodId && it.sourceKey == sourceKey } }
 
     // 本机按标题建的老条目：认出 tmdb 后换成 tmdb key
     LaunchedEffect(follow?.key, tmdbId) {
-        if (follow != null && follow.tmdbId == null) ZhuijuFollowStore.rekey(follow.key, traktKey(tmdbId, isMovie), tmdbId.toString())
+        if (follow != null && follow.tmdbId == null) ZhuijuFollowStore.rekey(follow.key, zhuijuIdentityKey(tmdbId, isMovie), tmdbId.toString())
     }
 
     val tv by produceState<TmdbTvDetail?>(if (isMovie) null else ZhuijuMeta.cachedTv(tmdbId), tmdbId, isMovie) {
@@ -255,7 +244,7 @@ private fun FollowBody(
         val counts = seasons.map { ZhuijuSeasonProgress(number = it.seasonNumber, aired = 0, total = it.episodeCount ?: 0) }
         val saved = ZhuijuFollowStore.upsert(
             ZhuijuFollow(
-                key = traktKey(tmdbId, isMovie),
+                key = zhuijuIdentityKey(tmdbId, isMovie),
                 title = displayTitle,
                 year = (tv?.firstAirDate ?: movie?.releaseDate)?.take(4)?.takeIf { it.length == 4 } ?: year,
                 poster = poster,
@@ -275,29 +264,15 @@ private fun FollowBody(
 
     fun toggleFollow() {
         if (follow != null) {
-            val removed = ZhuijuFollowStore.tryRemoveLocal(follow.key)
-            Toast.makeText(context, if (!removed) "未能保存取消操作" else if (connected) "本机已取消，等待 Trakt 确认" else "已取消追更", Toast.LENGTH_SHORT).show()
+            ZhuijuFollowStore.remove(follow.key)
+            Toast.makeText(context, "已取消追更", Toast.LENGTH_SHORT).show()
         } else {
             ensureFollow()
-            Toast.makeText(context, if (connected) "已追更，会同步到 Trakt" else "已加入追更周历", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "已加入追更周历", Toast.LENGTH_SHORT).show()
         }
     }
 
     val progress = follow?.progress ?: ZhuijuProgress()
-    val pending = follow != null && follow.key in sync.pendingKeys
-    // 追更以 Trakt 为准：Trakt 没收录的剧拿不到可靠排期，不让追（连不上 Trakt 时不拦）
-    val availability by produceState(TraktAvailability.Unknown, tmdbId, isMovie, connected, follow?.traktId) {
-        value = when {
-            !connected -> TraktAvailability.Unknown
-            follow?.traktId != null -> TraktAvailability.Available
-            else -> TraktSync.availability(tmdbId, isMovie)
-        }
-    }
-    val untracked = connected && when (availability) {
-        TraktAvailability.Missing -> true
-        TraktAvailability.Available -> false
-        TraktAvailability.Unknown -> traktKey(tmdbId, isMovie) in sync.untrackedKeys
-    }
 
     Column(Modifier.fillMaxWidth()) {
         // ---------------------------------------------------------------- 剧目 + 追更按钮
@@ -344,18 +319,7 @@ private fun FollowBody(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (untracked && follow == null) {
-                        Text(
-                            "无法追更",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = style.textMuted,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .border(0.8.dp, style.hairline, RoundedCornerShape(50))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    } else {
+                    run {
                         ZhuijuPill(
                             text = if (follow != null) "已追更" else "追更",
                             style = style,
@@ -367,19 +331,9 @@ private fun FollowBody(
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        when {
-                            untracked -> "Trakt 未收录"
-                            follow == null -> if (connected) "追更后同步到 Trakt" else ""
-                            !connected -> "仅保存在本机"
-                            follow.key in sync.blockedKeys -> "同步需处理"
-                            pending -> "待同步"
-                            sync.running -> "同步中"
-                            sync.error != null -> "同步未确认"
-                            follow.key !in sync.managedKeys -> "仅保存在本机"
-                            else -> "已同步到 Trakt"
-                        },
+                        if (follow == null) "" else "保存在本机",
                         fontSize = 11.sp,
-                        color = if (pending) style.accent else style.textMuted,
+                        color = style.textMuted,
                         maxLines = 1,
                         modifier = Modifier.weight(1f, fill = false),
                     )
@@ -398,27 +352,7 @@ private fun FollowBody(
             }
         }
 
-        if (untracked) {
-            Spacer(Modifier.height(16.dp))
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(style.panel)
-                    .border(0.8.dp, style.hairline, RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-            ) {
-                Text("Trakt 没有收录这部剧", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = style.textPrimary)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "追更的排期和看到哪一集都以 Trakt 为准，没收录就拿不到可靠的播出时间，所以暂时不能追更。" +
-                        if (canChange) "如果是匹配错了，点上面的「不是这部？」换一部。" else "",
-                    fontSize = 12.5.sp,
-                    lineHeight = 19.sp,
-                    color = style.textSecondary,
-                )
-            }
-        } else if (!isMovie) {
+        if (!isMovie) {
             // ---------------------------------------------------------------- 正在看
             val playing = nowPlaying?.takeIf { follow != null && it.followKey == follow.key && System.currentTimeMillis() - it.at < 10 * 60_000L }
             if (playing != null) {
@@ -639,30 +573,12 @@ private fun FollowBody(
         } else if (follow != null) {
             Spacer(Modifier.height(12.dp))
             Text(
-                if (connected) "电影追更会加到 Trakt 待看列表" else "电影追更保存在本机，连接 Trakt 后会加到待看列表",
+                "电影追更保存在本机",
                 fontSize = 12.sp,
                 color = style.textMuted,
             )
         }
 
-        // ---------------------------------------------------------------- 连接 Trakt
-        if (!connected && onConnectTrakt != null) {
-            Spacer(Modifier.height(18.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(0.8.dp, style.hairline, RoundedCornerShape(14.dp))
-                    .clickable(onClick = onConnectTrakt)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.CloudSync, null, modifier = Modifier.size(18.dp), tint = style.textSecondary)
-                Spacer(Modifier.width(10.dp))
-                Text("连接 Trakt，追更进度多设备同步", fontSize = 12.5.sp, color = style.textPrimary, modifier = Modifier.weight(1f))
-                Icon(Icons.Rounded.ChevronRight, null, modifier = Modifier.size(18.dp), tint = style.textMuted)
-            }
-        }
     }
 }
 
@@ -724,8 +640,8 @@ private fun Notice(style: ZhuijuStyle, title: String, message: String) {
 }
 
 /**
- * 手动搜索，以 Trakt 为准：Trakt 搜得到的才列出来（追更的排期和进度都靠它），剧名、海报取 TMDB 中文资料。
- * 先用清洗过的标题搜，没结果自动换下一个候选名；候选名做成一排快捷词。连不上 Trakt 时退回 TMDB 搜索并提示。
+ * 手动搜索：搜 TMDB，剧名、海报取 TMDB 中文资料。
+ * 先用清洗过的标题搜，没结果自动换下一个候选名；候选名做成一排快捷词。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -743,13 +659,8 @@ private fun SearchBlock(
     var searching by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<ZhuijuCandidate>>(emptyList()) }
     var searched by remember { mutableStateOf(false) }
-    var fromTmdb by remember { mutableStateOf(false) }
 
-    suspend fun fetch(text: String): List<ZhuijuCandidate> {
-        val trakt = ZhuijuMeta.traktSearch(text, isMovieHint)
-        fromTmdb = trakt == null
-        return trakt ?: ZhuijuMeta.tmdbSearch(text, isMovieHint)
-    }
+    suspend fun fetch(text: String): List<ZhuijuCandidate> = ZhuijuMeta.tmdbSearch(text, isMovieHint)
 
     fun run(text: String = query) {
         val keyword = text.trim()
@@ -833,20 +744,10 @@ private fun SearchBlock(
                 }
             }
         }
-        if (fromTmdb && searched) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "连不上 Trakt，下面是 TMDB 的结果。Trakt 没收录的剧选了也不能追更。",
-                fontSize = 11.5.sp,
-                lineHeight = 17.sp,
-                color = style.accent,
-            )
-        }
         Spacer(Modifier.height(12.dp))
         if (searched && results.isEmpty() && !searching) {
             Text(
-                if (fromTmdb) "没有搜到，换个名字试试（去掉后缀、季号或副标题）"
-                else "Trakt 上没搜到。换个名字试试（去掉后缀、季号或副标题）；Trakt 没收录的剧暂时不能追更。",
+                "没有搜到，换个名字试试（去掉后缀、季号或副标题）",
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
                 color = style.textMuted,

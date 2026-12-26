@@ -56,10 +56,8 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 
 /** 追剧扩展登记的整页 id */
 object ZhuijuPages {
-    /** 追更与剧评：Trakt 账号、剧评服务、中转地址都在这一页 */
+    /** 追更与剧评设置页 */
     const val SETTINGS = "zhuiju.settings"
-    /** 「连接 Trakt」入口跳的也是这一页 */
-    const val TRAKT = SETTINGS
     const val RECOMMEND_SETTING = "zhuiju.recommend-setting"
 }
 
@@ -246,11 +244,10 @@ fun zhuijuOpenUrl(context: Context, url: String) {
     }
 }
 
-/** 在 Trakt 打开这部剧（有 trakt id 直达，否则按 tmdb id 跳搜索） */
-fun zhuijuTraktUrl(follow: ZhuijuFollow): String = when {
-    follow.traktId != null -> "https://trakt.tv/${if (follow.isMovie) "movies" else "shows"}/${follow.traktId}"
-    follow.tmdbId != null -> "https://trakt.tv/search/tmdb/${follow.tmdbId}?id_type=${if (follow.isMovie) "movie" else "show"}"
-    else -> "https://trakt.tv/search?query=${Uri.encode(follow.title)}"
+/** 在 TMDB 打开这部剧（有 tmdb id 直达，否则按标题跳搜索） */
+fun zhuijuTmdbUrl(follow: ZhuijuFollow): String = when {
+    follow.tmdbId != null -> "https://www.themoviedb.org/${if (follow.isMovie) "movie" else "tv"}/${follow.tmdbId}"
+    else -> "https://www.themoviedb.org/search?query=${Uri.encode(follow.title)}"
 }
 
 /**

@@ -22,18 +22,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuPages
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuStyle
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.rememberZhuijuStyle
 import com.github.tvbox.osc.mobile.extension.DetailTabContext
-import com.github.tvbox.osc.mobile.extension.LocalExtensionNavigator
 import com.github.tvbox.osc.mobile.extension.TmdbPanelContext
 
 /** 站源详情页「追更」页签（播放器下方）：正在看哪集、看完自动标记都在这里显示 */
 @Composable
 fun ZhuijuFollowTab(ctx: DetailTabContext) {
     val style = rememberZhuijuStyle(dark = if (ctx.dark) true else null)
-    val navigator = LocalExtensionNavigator.current
     Column(
         Modifier
             .fillMaxSize()
@@ -49,7 +46,6 @@ fun ZhuijuFollowTab(ctx: DetailTabContext) {
             knownTmdbId = ctx.tmdbId?.toIntOrNull(),
             style = style,
             showKey = ctx.showKey,
-            onConnectTrakt = { navigator.openPage(ZhuijuPages.TRAKT) },
         )
     }
 }
@@ -66,7 +62,6 @@ fun ZhuijuTmdbPanel(ctx: TmdbPanelContext) {
         )
     } else ZhuijuStyle.immersive(com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current.dark)
     val gutter = if (ctx.hasSheetHeader) 16.dp else 20.dp
-    val navigator = LocalExtensionNavigator.current
     Column(Modifier.fillMaxSize()) {
         if (!ctx.hasSheetHeader) Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, top = 10.dp, end = 8.dp, bottom = 4.dp),
@@ -93,10 +88,6 @@ fun ZhuijuTmdbPanel(ctx: TmdbPanelContext) {
                 knownTmdbId = ctx.tmdbId,
                 style = style,
                 showKey = "tmdb_panel_${ctx.tmdbId}",
-                onConnectTrakt = {
-                    ctx.dismiss()
-                    navigator.openPage(ZhuijuPages.TRAKT)
-                },
             )
         }
     }

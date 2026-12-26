@@ -66,6 +66,20 @@ def interface_symbols(encoded):
 
 
 def canonical_symbol(symbol):
+    # R8 flips abstract/final on classes and methods between builds depending on
+    # which callers survive (e.g. a Kotlin facade class or a Compose interface
+    # default method); neither flag affects binary linkage for existing callers,
+    # so they must not break the installed-UI compatibility check.
+    if symbol.startswith("C|"):
+        parts = symbol.split("|")
+        if len(parts) < 4:
+            return symbol
+        try:
+            flags = int(parts[2])
+        except ValueError:
+            return symbol
+        parts[2] = str(flags & ~0x410)
+        return "|".join(parts)
     if not symbol.startswith("M|"):
         return symbol
     last_sep = symbol.rfind("|")
@@ -75,9 +89,7 @@ def canonical_symbol(symbol):
         flags = int(symbol[last_sep + 1:])
     except ValueError:
         return symbol
-    if flags & 0x08 == 0 or flags & 0x10 == 0:
-        return symbol
-    return symbol[:last_sep + 1] + str(flags & ~0x10)
+    return symbol[:last_sep + 1] + str(flags & ~0x410)
 
 
 def require_symbols(required, provided):
@@ -130,7 +142,7 @@ def verify_protection(apk, expected_certificate):
         if len(payload) > 4 * 1024 * 1024:
             raise ValueError("Oversized capability manifest")
         manifest = json.loads(payload)
-        if manifest["schema"] != 1 or manifest["applicationId"] != "com.koreplay.mobile":
+        if manifest["schema"] != 1 or manifest["applicationId"] != "com.yanwuchenxi.yanplay":
             raise ValueError("Wrong capability protocol or application")
         if manifest["signerSha256"] != expected_certificate.lower():
             raise ValueError("Wrong release issuer")
@@ -192,7 +204,7 @@ def verify_protection(apk, expected_certificate):
     return manifest
 
 
-def verify_plugin_package(package, expected_certificate, expected_application="com.koreplay.mobile"):
+def verify_plugin_package(package, expected_certificate, expected_application="com.yanwuchenxi.yanplay"):
     """Verify one independently distributed, issuer-signed plugin archive."""
     with zipfile.ZipFile(package) as archive:
         entries = [entry for entry in archive.infolist() if not entry.is_dir()]

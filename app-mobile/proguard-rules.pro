@@ -197,6 +197,11 @@
 -keep class tv.danmaku.ijk.** { *; }
 -dontwarn tv.danmaku.ijk.**
 
+# MpvPlayer (libmpv JNI resolves these by name)
+-keep class dev.jdtech.mpv.** { *; }
+-dontwarn dev.jdtech.mpv.**
+-keep class xyz.doikki.videoplayer.mpv.** { *; }
+
 # ExoPlayer
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
@@ -312,3 +317,21 @@
 -keep class androidx.media3.exoplayer.** { *; }
 -keep class xyz.doikki.videoplayer.exo.** { *; }
 -keep class com.github.tvbox.osc.player.Exo** { *; }
+
+
+-keep class com.github.tvbox.osc.mobile.plugins.PinnedUiIconRefsKt { *; }
+-keep class com.github.tvbox.osc.mobile.plugins.OpenSourceStar* { *; }
+
+
+# 旧 UI 插件（supported-ui pin）二进制兼容：新 UI 不再调用的宿主符号不能被 R8 剥掉。
+# GlassSurface 公开重载（旧 UI 调用）+ LazyListScope.stickyHeader（DIY 改 overlay 后新 UI 不再用）。
+-keep class com.github.tvbox.osc.mobile.ui.theme.glass.GlassKt {
+    public static *** GlassSurface*(...);
+    public static *** LiquidGlass*(...);
+}
+-keep class androidx.compose.foundation.lazy.LazyListScope {
+    *** stickyHeader(...);
+}
+-keep class androidx.compose.foundation.lazy.LazyListScopeImpl {
+    *** stickyHeader(...);
+}

@@ -134,13 +134,26 @@ fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -
             accentTones(config.accent)
         }
     }
-    val scheme = remember(tones, dark, config.darkStyle, config.tint) {
-        if (dark) {
-            val base = if (config.darkStyle == DarkStyle.OLED) OledNeutrals else DarkNeutrals
-            darkScheme(tones, base.tinted(tones.darkContainer, config.tint))
+    val glass = config.uiStyle == UiStyle.MODERN && config.glassUi
+    val scheme = remember(tones, dark, config.darkStyle, config.tint, glass) {
+        val base = if (dark) {
+            val neutrals = if (config.darkStyle == DarkStyle.OLED) OledNeutrals else DarkNeutrals
+            darkScheme(tones, neutrals.tinted(tones.darkContainer, config.tint))
         } else {
             lightScheme(tones, LightNeutrals.tinted(tones.lightContainer, config.tint))
         }
+        // 液态玻璃：背景透明露出根部环境渐变（延伸到状态栏下），surface 系半透明，
+        // 所有 Material 卡片/弹窗/面板自动变玻璃；经典风格与关闭开关时完全不变。
+        if (!glass) base else base.copy(
+            background = Color.Transparent,
+            surface = base.surface.copy(alpha = if (dark) 0.68f else 0.72f),
+            surfaceVariant = base.surfaceVariant.copy(alpha = if (dark) 0.62f else 0.66f),
+            surfaceContainerLow = base.surfaceContainerLow.copy(alpha = if (dark) 0.66f else 0.70f),
+            surfaceContainer = base.surfaceContainer.copy(alpha = if (dark) 0.74f else 0.78f),
+            surfaceContainerHigh = base.surfaceContainerHigh.copy(alpha = if (dark) 0.84f else 0.88f),
+            surfaceContainerHighest = base.surfaceContainerHighest.copy(alpha = if (dark) 0.90f else 0.94f),
+            outlineVariant = base.outlineVariant.copy(alpha = 0.55f),
+        )
     }
 
     // 字号：资源配置里已带 Activity 创建时的倍率（MainActivity.attachBaseContext），
@@ -216,6 +229,12 @@ private object NoHaptics : HapticFeedback {
 @Composable
 @ReadOnlyComposable
 fun isModernUi(): Boolean = LocalThemeConfig.current.uiStyle == UiStyle.MODERN
+
+/** 全界面液态玻璃是否开启（MODERN + 主题开关）；经典风格永不玻璃化 */
+@Composable
+@ReadOnlyComposable
+fun isGlassUi(): Boolean =
+    LocalThemeConfig.current.let { it.uiStyle == UiStyle.MODERN && it.glassUi }
 
 /** 只为当前区域选择界面风格，沿用用户的颜色、字号和动效设置。 */
 @Composable

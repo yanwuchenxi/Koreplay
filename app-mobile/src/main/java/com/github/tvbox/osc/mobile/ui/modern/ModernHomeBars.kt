@@ -1,5 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.FloatingGlass
+import com.github.tvbox.osc.mobile.ui.theme.isGlassUi
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -73,8 +76,13 @@ internal fun ModernHomeHeader(
     val floatingPush by com.github.tvbox.osc.mobile.ui.home.HomePushPreferences.floating.collectAsStateWithLifecycle()
     // 单行：logo · 站源名 ⌄ ……… 推送 搜索 历史 收藏。右侧按钮无底色，34 点按区里 20 的图标，
     // 外层右边距 9 → 最后一个图标右缘落在 16 的页面边距上，和下面分类栏工具钮同一条竖线
+    FloatingGlass(
+        modifier = Modifier.fillMaxWidth().height(height).padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(26.dp),
+        fallback = palette.card,
+    ) {
     Row(
-        Modifier.fillMaxWidth().height(height).padding(start = ModernTokens.PagePadding, end = 9.dp),
+        Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val hasLogo = logoUrl.isNotBlank()
@@ -137,6 +145,7 @@ internal fun ModernHomeHeader(
         ModernIconButton(ModernIcons.History, "播放历史", onClick = onHistory, size = 34.dp, iconSize = 20.dp, filled = false)
         ModernIconButton(ModernIcons.Heart, "我的收藏", onClick = onFavorite, size = 34.dp, iconSize = 20.dp, filled = false)
     }
+    }
 }
 
 /** 分类栏：反色胶囊页签（选中的滚到中间）+ 筛选/样式/全部分类三个圆钮 */
@@ -170,8 +179,13 @@ internal fun ModernCategoryBar(
         }
     }
     // 右侧工具是 34 的点按区、19 的图标：外层留 8，图标右缘正好落在 16 的页面边距上，和头部的爱心钮对齐
+    FloatingGlass(
+        modifier = Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 12.dp, vertical = 3.dp),
+        shape = RoundedCornerShape(999.dp),
+        fallback = palette.card,
+    ) {
     Row(
-        Modifier.fillMaxWidth().height(46.dp).padding(start = if (canGoBack) 8.dp else 0.dp, end = 8.dp),
+        Modifier.fillMaxSize().padding(start = if (canGoBack) 2.dp else 0.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (canGoBack) {
@@ -201,6 +215,7 @@ internal fun ModernCategoryBar(
             BarTool(ModernIcons.ChevronDown, "全部分类", active = false, onClick = onOpenPicker)
         }
     }
+    }
 }
 
 /** 分类栏右侧的无底色工具钮；开启状态用强调色 + 下方小圆点 */
@@ -227,7 +242,7 @@ private fun BarTool(icon: ImageVector, label: String, active: Boolean, onClick: 
 private fun CategoryTab(name: String, selected: Boolean, onClick: () -> Unit) {
     val palette = modernPalette()
     val bg by animateColorAsState(if (selected) palette.accent else palette.accent.copy(alpha = 0f), tween(220), label = "tabBg")
-    val fg by animateColorAsState(if (selected) palette.onAccent else palette.secondary, tween(220), label = "tabFg")
+    val fg by animateColorAsState(if (selected) palette.onAccent else palette.label.copy(alpha = 0.78f), tween(220), label = "tabFg")
     Box(
         Modifier
             .height(32.dp)

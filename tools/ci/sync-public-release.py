@@ -78,8 +78,8 @@ def size_label(size):
 
 
 def parse_asset(name):
-    if name.startswith("Koreplay-mobile-universal-v"):
-        return "host", "all", name.removeprefix("Koreplay-mobile-universal-v").removesuffix(".apk")
+    if name.startswith("YanPlay-mobile-universal-v"):
+        return "host", "all", name.removeprefix("YanPlay-mobile-universal-v").removesuffix(".apk")
     stem = name.removesuffix(".koreplugin")
     for abi in prepare_site.ABIS:
         marker = f"-{abi}-v"
@@ -105,7 +105,7 @@ def release_body(tag, packages):
         f"{rows}\n\n"
         "完整校验值见附件 `SHA256SUMS`。\n\n"
         "## 安装\n\n"
-        "1. 安装 `Koreplay-mobile-universal-*.apk`，首次启动是文件管理界面。\n"
+        "1. 安装 `YanPlay-mobile-universal-*.apk`，首次启动是文件管理界面。\n"
         "2. 长按顶部“文件管理”进入插件管理，安装 `ui-*` 后重启，进入常规界面。\n"
         "3. 按设备架构装运行时要与播放器；不确定架构时选 `arm64-v8a`。\n"
         "4. 在“设置 → 接口配置”添加自己的接口地址。\n\n"
@@ -181,9 +181,9 @@ def sync(source_repo, source_tag, public_repo, public_tag, directory):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source-repo", default="ingriddaleusag-dotcom/Koreplay")
+    parser.add_argument("--source-repo", default="yanwuchenxi/Koreplay")
     parser.add_argument("--source-tag", help="Defaults to the newest stable source release")
-    parser.add_argument("--public-repo", default="ingriddaleusag-dotcom/Koreplay-site")
+    parser.add_argument("--public-repo", default="yanwuchenxi/YanPlay-market")
     parser.add_argument("--public-tag", help="Defaults to the source tag")
     parser.add_argument("--notes-only", action="store_true", help="Rebuild the release notes from the published assets")
     args = parser.parse_args()

@@ -57,6 +57,20 @@ object LocalConfig {
 
     fun isLocal(api: String): Boolean = api.startsWith("clan://localhost/") || api.startsWith("file://")
 
+    /** 编辑框显示用：本地链接解码中文路径，避免 %E5%B8%B8 这类编码形态看着像乱码 */
+    fun editableUrl(api: String): String =
+        if (isLocal(api)) Uri.decode(api) else api
+
+    /** 保存用：本地链接统一存编码形态；输入已编码或已解码都幂等，往返一致 */
+    fun storedUrl(input: String): String {
+        val prefix = when {
+            input.startsWith("clan://localhost/") -> "clan://localhost/"
+            input.startsWith("file://") -> "file://"
+            else -> return input
+        }
+        return prefix + Uri.encode(Uri.decode(input.removePrefix(prefix)), "/")
+    }
+
     /** 列表里显示用：clan://localhost/Pictures/悠悠/a.json → 本地 · Pictures/悠悠/a.json */
     fun display(api: String): String =
         if (isLocal(api)) "本地 · " + Uri.decode(api.removePrefix("clan://localhost/").removePrefix("file://")) else api

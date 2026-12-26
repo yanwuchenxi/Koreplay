@@ -103,11 +103,13 @@ fun CategoryBar(
         }
     }
 
+    com.github.tvbox.osc.mobile.ui.theme.glass.FloatingGlass(
+        modifier = Modifier.fillMaxWidth().height(50.dp).padding(horizontal = 12.dp, vertical = 3.dp),
+        shape = RoundedCornerShape(25.dp),
+        fallback = scheme.surface,
+    ) {
     Row(
-        Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .background(wallpaperSurface(scheme.surface)),
+        Modifier.fillMaxSize(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 从文件夹进来的，前面给一个返回上一层的箭头
@@ -175,6 +177,7 @@ fun CategoryBar(
                 }
             }
         }
+    }
     }
 }
 
@@ -245,7 +248,8 @@ private fun CategoryChip(name: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(
             text = name,
-            fontSize = 15.sp,
+            // 选中与站点胶囊同字号字重（16sp Black）
+            fontSize = if (selected) 16.sp else 15.sp,
             // 裁掉 CJK 字体上下边距，使文字视觉大小与右侧 20dp 图标协调
             style = androidx.compose.ui.text.TextStyle(
                 platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
@@ -257,7 +261,7 @@ private fun CategoryChip(name: String, selected: Boolean, onClick: () -> Unit) {
                     )
                 } else null,
             ),
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Black else FontWeight.Normal,
             color = textColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

@@ -99,7 +99,7 @@ object RfwSchema {
     val EVENTS: Set<String> = setOf(
         "showNativeAppBar", "selectType", "selectFilter", "toggleFilters", "showCategoryPicker", "showFilterPicker",
         "cycleDisplayStyle", "showDisplayStylePicker", "openSearch", "openPush", "openHistory", "openFavorite",
-        "showSourcePicker", "showApiConfigPicker", "openItem", "openRecommend", "longPressItem", "refresh", "loadMore",
+        "showSourcePicker", "showApiConfigPicker", "refreshSite", "openItem", "openRecommend", "longPressItem", "refresh", "loadMore",
         "navigateBack",
         // 壳子扩展：二级分类页、分区条目、回到顶部
         "openCategory", "closeCategory", "openSectionItem", "scrollToTop",

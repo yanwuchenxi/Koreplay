@@ -22,6 +22,12 @@ FLAVOR_ABIS = {
     "python32": {"armeabi-v7a"},
     "python64": {"arm64-v8a"},
 }
+# Dev rounds may narrow the universal flavor to arm64 only.
+_env_abis = {abi.strip() for abi in os.environ.get("YANPLAY_ABIS", "").split(",") if abi.strip()}
+if _env_abis:
+    if not _env_abis <= {"armeabi-v7a", "arm64-v8a"}:
+        raise SystemExit(f"YANPLAY_ABIS is invalid: {sorted(_env_abis)}")
+    FLAVOR_ABIS = {flavor: abis & _env_abis for flavor, abis in FLAVOR_ABIS.items()}
 
 
 def sdk_command(build_tools, name):
@@ -39,7 +45,7 @@ def verify_apk_contents(apk, flavor):
         files = {entry.filename: entry for entry in archive.infolist() if not entry.is_dir()}
         protection = json.loads(archive.read("assets/koreplay/protection.json"))
         plugin_ids = {plugin["id"] for plugin in protection.get("plugins", [])}
-        if not {"ui", "java", "quickjs", "node", "media3", "ijk"} <= plugin_ids:
+        if not {"ui", "java", "quickjs", "node", "media3", "ijk", "mpv"} <= plugin_ids:
             raise SystemExit("Release is missing standalone executable plugin packages")
         if any(name.startswith("assets/koreplay/plugins/") for name in files):
             raise SystemExit("Standalone plugin payloads must not be embedded in the base APK")
@@ -100,7 +106,7 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", tag):
         raise SystemExit("Invalid release tag")
     client = "mobile"
-    expected_id = f"com.koreplay.{client}"
+    expected_id = "com.yanwuchenxi.yanplay"
     apk_dir = Path(module, "build/outputs/apk", flavor, "release").resolve()
     metadata = json.loads((apk_dir / "output-metadata.json").read_text(encoding="utf-8"))
     elements = metadata["elements"]
@@ -129,7 +135,7 @@ def main():
     abis = verify_apk_contents(apk, flavor)
     plugin_dir = Path(module, "build/outputs/mobile-plugins", flavor + "Release")
     plugin_paths = sorted(plugin_dir.glob("*/*/*.koreplugin"))
-    expected_plugins = {"ui", "java", "quickjs", "node", "media3", "ijk"}
+    expected_plugins = {"ui", "java", "quickjs", "node", "media3", "ijk", "mpv"}
     if flavor.startswith("python") or flavor == "universal":
         expected_plugins.add("python")
     # Extension plugins: one per app-mobile/src/main/java/.../mobile/ext/<id> source package.
@@ -143,7 +149,7 @@ def main():
         raise SystemExit("Each standalone plugin must live in its own named directory")
     dist = Path(os.environ.get("RELEASE_OUTPUT_DIR", "dist"))
     dist.mkdir(parents=True, exist_ok=True)
-    filename = f"Koreplay-{client}-{flavor}-{tag}.apk"
+    filename = f"YanPlay-{client}-{flavor}-{tag}.apk"
     destination = dist / filename
     shutil.copyfile(apk, destination)
     digest = hashlib.sha256(destination.read_bytes()).hexdigest()

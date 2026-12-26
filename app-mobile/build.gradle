@@ -38,22 +38,28 @@ def productPackageVersionCode = { String productVersion ->
     code.intValue()
 }
 def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(19)
+// 开发轮可只打 arm64（-PmobileAbis=arm64-v8a）；正式轮不传，默认双 ABI。
+def mobileAbis = (findProperty('mobileAbis') ?: 'armeabi-v7a,arm64-v8a').toString()
+        .split(',').collect { it.trim() }.findAll { it }
+if (!mobileAbis || !(mobileAbis as Set).every { it in ['armeabi-v7a', 'arm64-v8a'] }) {
+    throw new GradleException('mobileAbis 只能是 armeabi-v7a/arm64-v8a 的逗号组合：' + mobileAbis)
+}
 
 android {
     compileSdk 37
     namespace 'com.github.tvbox.osc.mobile'
     defaultConfig {
         missingDimensionStrategy 'playbackEngine', 'media3'
-        applicationId 'com.koreplay.mobile'
+        applicationId 'com.yanwuchenxi.yanplay'
         targetSdk 28
-        versionName '1.6.0'
+        versionName '1.6.1'
         versionCode productPackageVersionCode(versionName)
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
         multiDexEnabled true
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        // 外部回调链接 koreplay://（OAuthCallbackActivity）；debug 包用 koreplay-debug，和正式包同时安装不冲突
-        manifestPlaceholders = [deepLinkScheme: 'koreplay']
+        // 扩展回调链接 scheme；debug 包用 yanplay-debug，和正式包同时安装不冲突
+        manifestPlaceholders = [deepLinkScheme: 'yanplay']
     }
 
     packaging {
@@ -90,8 +96,9 @@ android {
             dimension "mode"
             minSdk 26
             ndk {
-                // The host APK and its runtime plugins cover both supported ARM ABIs.
-                abiFilters 'armeabi-v7a', 'arm64-v8a'
+                // The host APK and its runtime plugins cover both supported ARM ABIs
+                // (dev rounds may narrow this to arm64-v8a via -PmobileAbis).
+                abiFilters(*mobileAbis)
             }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
         }
@@ -145,7 +152,8 @@ android {
         def hostTag = System.getProperty('os.name').toLowerCase().contains('windows') ? 'windows-x86_64' :
             (System.getProperty('os.name').toLowerCase().contains('mac') ? 'darwin-x86_64' : 'linux-x86_64')
         def guardJobs = [['arm64-v8a', 'aarch64-linux-android26'],
-                         ['armeabi-v7a', 'armv7a-linux-androideabi26']].collectEntries { abi, triple ->
+                         ['armeabi-v7a', 'armv7a-linux-androideabi26']]
+                .findAll { abi, triple -> abi in mobileAbis }.collectEntries { abi, triple ->
             def target = new File(ollvmJniLibs, "${abi}/libmobile_guard.so")
             [(abi): tasks.register("obfuscateGuard_${abi.replace('-', '_')}", Exec) {
                 description = "使用混淆工具链编译 libmobile_guard.so (${abi})"
@@ -217,7 +225,7 @@ android {
             // debug 独立包名，和正式包共存，上机验证不用卸载正式版
             applicationIdSuffix '.debug'
             versionNameSuffix '.debug'
-            manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
+            manifestPlaceholders.deepLinkScheme = 'yanplay-debug'
         }
         release {
             externalNativeBuild.cmake.arguments "-DNODE_RUNNER_STAGE=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/generated/node-runner/release"
@@ -265,7 +273,7 @@ androidComponents {
         tasks.matching { it.name == "merge${taskSuffix}JniLibFolders" }.configureEach {
             dependsOn "externalNativeBuild${taskSuffix}"
         }
-        def fileName = "Koreplay_Mobile_${variant.buildType}-${variant.flavorName}.apk"
+        def fileName = "YanPlay_Mobile_${variant.buildType}-${variant.flavorName}.apk"
         variant.outputs.forEach { output ->
             if (variant.buildType == 'debug') {
                 output.versionCode.set(debugPackageVersionCode)
@@ -320,6 +328,13 @@ def syncChangelog = tasks.register('syncChangelog') {
     def repo = rootProject.projectDir
     outputs.upToDateWhen { false }
     doLast {
+        // YanPlay: shallow clones would truncate the committed changelog; keep it as-is.
+        def shallow = new ProcessBuilder('git', 'rev-parse', '--is-shallow-repository')
+            .directory(repo).redirectErrorStream(true).start()
+        if (shallow.inputStream.getText('UTF-8').trim() == 'true' && shallow.waitFor() == 0) {
+            logger.lifecycle('更新日志：浅克隆，保留已提交的 ChangelogData')
+            return
+        }
         def process = new ProcessBuilder('git', 'log', '--date=format:%Y-%m-%d', '--pretty=format:%h|%ad|%s')
             .directory(repo).redirectErrorStream(true).start()
         def text = process.inputStream.getText('UTF-8')

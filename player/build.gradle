@@ -40,9 +40,123 @@ android {
     }
 }
 
+// --- mpv 内核（libmpv AAR）---
+// 插件 native 库全局同名唯一（CapabilityBootstrap 校验），而 libmpv 的 .so 与
+// media3-ffmpeg（libav*/libsw*）、ijk（libplayer.so）同名。构建时把 AAR 里的
+// .so 等长改名并同步补丁 SONAME/DT_NEEDED 字符串与 MPVLib 的 loadLibrary 常量，
+// 改名后由 mobile-protection 的分区规则划入 mpv 插件。代码放在 main 分区
+// （同 ijk），不新增 flavor：app 只消费 media3 变体，flavor 代码进不了 APK。
+configurations { mpvAar }
+dependencies { mpvAar 'io.github.midasvo:libmpv:1.5.1@aar' }
+
+def mpvRenames = [
+    'libavcodec.so'    : 'libmvcodec.so',
+    'libavdevice.so'   : 'libmvdevice.so',
+    'libavfilter.so'   : 'libmvfilter.so',
+    'libavformat.so'   : 'libmvformat.so',
+    'libavutil.so'     : 'libmvutil.so',
+    'libswresample.so' : 'libmwresample.so',
+    'libswscale.so'    : 'libmwscale.so',
+    'libplayer.so'     : 'libmpvjni.so',
+    'libc++_shared.so' : 'libmpvcxx_shr.so',
+    'libavcodec'       : 'libmvcodec',
+    'libavdevice'      : 'libmvdevice',
+    'libavfilter'      : 'libmvfilter',
+    'libavformat'      : 'libmvformat',
+    'libavutil'        : 'libmvutil',
+    'libswresample'    : 'libmwresample',
+    'libswscale'       : 'libmwscale',
+    'libplayer'        : 'libmpvjni',
+    'libc++_shared'    : 'libmpvcxx_shr',
+]
+mpvRenames.each { from, to ->
+    if (from.length() != to.length()) throw new GradleException("mpv rename must keep length: $from -> $to")
+}
+def mpvOutDir = layout.buildDirectory.dir('generated/mpv')
+tasks.register('prepareMpvNative') {
+    inputs.files(configurations.mpvAar)
+    outputs.dir(mpvOutDir)
+    doLast {
+        def aar = configurations.mpvAar.singleFile
+        def out = mpvOutDir.get().asFile
+        delete(out)
+        def patch = { byte[] data ->
+            mpvRenames.each { from, to ->
+                byte[] needle = from.getBytes('UTF-8')
+                byte[] replacement = to.getBytes('UTF-8')
+                for (int i = 0; i + needle.length <= data.length; i++) {
+                    boolean hit = true
+                    for (int j = 0; j < needle.length; j++) {
+                        if (data[i + j] != needle[j]) { hit = false; break }
+                    }
+                    if (hit) {
+                        System.arraycopy(replacement, 0, data, i, needle.length)
+                        i += needle.length - 1
+                    }
+                }
+            }
+            data
+        }
+        new java.util.zip.ZipFile(aar).withCloseable { zip ->
+            zip.entries().each { entry ->
+                if (entry.directory) return
+                if (entry.name == 'classes.jar') {
+                    // Patch MPVLib's loadLibrary("player") constant to the renamed JNI lib.
+                    def jarOut = new File(out, 'mpv-classes.jar')
+                    jarOut.parentFile.mkdirs()
+                    def jarIn = new java.util.zip.ZipInputStream(zip.getInputStream(entry))
+                    def jarZip = new java.util.zip.ZipOutputStream(new FileOutputStream(jarOut))
+                    def item
+                    while ((item = jarIn.nextEntry) != null) {
+                        byte[] data = jarIn.readAllBytes()
+                        if (item.name == 'dev/jdtech/mpv/MPVLib.class') {
+                            byte[] needle = [0, 6, 112, 108, 97, 121, 101, 114] as byte[] // \0\6player
+                            byte[] replacement = [0, 6, 109, 112, 118, 106, 110, 105] as byte[] // \0\6mpvjni
+                            int hits = 0
+                            for (int i = 0; i + needle.length <= data.length; i++) {
+                                boolean hit = true
+                                for (int j = 0; j < needle.length; j++) {
+                                    if (data[i + j] != needle[j]) { hit = false; break }
+                                }
+                                if (hit) { System.arraycopy(replacement, 0, data, i, needle.length); hits++ }
+                            }
+                            if (hits != 1) throw new GradleException("MPVLib loadLibrary constant patch hits=$hits, expected 1")
+                        }
+                        def copy = new java.util.zip.ZipEntry(item.name)
+                        copy.time = 0
+                        jarZip.putNextEntry(copy)
+                        jarZip.write(data)
+                        jarZip.closeEntry()
+                    }
+                    jarZip.close()
+                } else if (entry.name.startsWith('jni/') && entry.name.endsWith('.so')) {
+                    def parts = entry.name.split('/')
+                    def abi = parts[1]
+                    if (!(abi in ['arm64-v8a', 'armeabi-v7a'])) return
+                    def name = mpvRenames.getOrDefault(parts[2], parts[2])
+                    def target = new File(out, "jniLibs/$abi/$name")
+                    target.parentFile.mkdirs()
+                    target.bytes = patch(zip.getInputStream(entry).readAllBytes())
+                }
+            }
+        }
+    }
+}
+android {
+    sourceSets { main { jniLibs.srcDir layout.buildDirectory.dir('generated/mpv/jniLibs').get().asFile } }
+}
+tasks.withType(JavaCompile).configureEach { dependsOn 'prepareMpvNative' }
+tasks.matching { it.name.startsWith('merge') && it.name.contains('JniLibFolders') }.configureEach {
+    dependsOn 'prepareMpvNative'
+}
+
 dependencies {
+    api files(mpvOutDir.map { it.file('mpv-classes.jar') }).builtBy('prepareMpvNative')
+    api 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10'
     implementation "androidx.annotation:annotation:1.3.0"
     implementation "com.squareup.okhttp3:okhttp:3.12.11"
+    // Hawk 由宿主提供（core api 依赖），这里只编译期引用；其传递 gson 2.4 本地仓库没有，排除
+    compileOnly('com.orhanobut:hawk:2.0.1') { exclude group: 'com.google.code.gson', module: 'gson' }
     ['media3-exoplayer', 'media3-ui', 'media3-exoplayer-dash', 'media3-exoplayer-hls',
      'media3-exoplayer-rtsp', 'media3-datasource', 'media3-datasource-rtmp'].each { module ->
         media3Api project(':mobile-' + module)

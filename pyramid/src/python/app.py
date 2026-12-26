@@ -6,6 +6,8 @@ from importlib.machinery import SourceFileLoader  ### 导入这个模块
 from urllib import parse
 import json
 import sys
+import hashlib
+import re
 import crypto_protocol_dh
 sys.dont_write_bytecode = True
 
@@ -101,25 +103,70 @@ def redirectResponse(tUrl):
   else:
     return rsp
 
-def downloadFile(name,url):
+def _stem(url):
+    # 文件名主干：只剥 .py 后缀，保留多点与中文（percent 解码），不再 split('.')[0] 截断
+    name = parse.unquote(str(url).split('?')[0].split('#')[0].rstrip('/').split('/')[-1])
+    if name.lower().endswith('.py'):
+        name = name[:-3]
+    return name or 'spider'
+
+def _module_name(fileName):
+    # 模块名用路径 hash，中文/多点/同名源互不覆盖，sys.modules 查表稳定
+    return 'sp_' + hashlib.sha1(str(fileName).encode('utf-8')).hexdigest()[:16]
+
+def _local_proxy_port():
     try:
-        rsp = redirectResponse(url)
-        with open(name,'wb') as f:
-            f.write(rsp.content)
-        print(url)
-    except:
-        print(name + ' =======================================> error')
-        print(url)
+        from java import jclass
+        return int(jclass('com.github.catvod.Proxy').getPort())
+    except Exception:
+        return 9978
+
+def _resolve_url(url):
+    # clan 本地地址 -> 本机文件服务（实际端口）；相对路径留给 Java 侧按配置目录解析，
+    # 这里只做兜底：./ 前缀剥掉按本地相对路径处理
+    u = str(url).strip()
+    if u.startswith('clan://localhost/'):
+        return 'http://127.0.0.1:%d/file/%s' % (_local_proxy_port(), u[len('clan://localhost/'):])
+    if u.startswith('clan://'):
+        rest = u[len('clan://'):]
+        host, _, path = rest.partition('/')
+        return 'http://%s/file/%s' % (host, path)
+    return u
+
+def downloadFile(name,url):
+    # 失败必须抛错透传诊断，不再吞异常把错误页存成 .py
+    rsp = redirectResponse(url)
+    if rsp.status_code != 200:
+        raise IOError('HTTP %s 下载源失败: %s' % (rsp.status_code, url))
+    content = rsp.content or b''
+    if not content.strip():
+        raise IOError('下载源为空: %s' % url)
+    tmp = name + '.tmp'
+    with open(tmp,'wb') as f:
+        f.write(content)
+    os.replace(tmp, name)  # 原子替换，失败不留旧缓存冒充新代码
+    print(url)
 
 def downloadPlugin(basePath,url):
     createFile(basePath)
-    name = url.split('/')[-1].split('.')[0]
-    pyName = ''
+    url = _resolve_url(url)
+    name = _stem(url)
     if url.startswith('file://'):
-        pyName = url.replace('file://','')
-    else:
-        pyName = basePath + name+'.py'
+        pyName = parse.unquote(url.replace('file://',''))
+        if not os.path.exists(pyName):
+            raise IOError('本地源文件不存在: %s' % pyName)
+    elif url.startswith('/') or (len(url) > 2 and url[1] == ':'):
+        pyName = url
+        if not os.path.exists(pyName):
+            raise IOError('本地源文件不存在: %s' % pyName)
+    elif url.startswith('http://') or url.startswith('https://'):
+        # 缓存名 = hash + 主干：中文/多点不截断，不同目录同名源不覆盖
+        digest = hashlib.sha1(url.encode('utf-8')).hexdigest()[:12]
+        safe = re.sub(r'[^0-9A-Za-z_\-\u4e00-\u9fff]+', '_', name)
+        pyName = basePath + digest + '_' + safe + '.py'
         downloadFile(pyName,url)
+    else:
+        raise IOError('无法解析的源地址（相对路径需按配置目录解析）: %s' % url)
     sPath = gParam['SpiderPath']
     sPath[name] = pyName
     sParam = gParam['SpiderParam']
@@ -132,20 +179,32 @@ def downloadPlugin(basePath,url):
 def registerPluginAlias(alias,fileName):
     if alias == None or alias == '':
         return
-    name = fileName.split('/')[-1].split('.')[0]
+    name = _stem(fileName)
     sPath = gParam['SpiderPath']
     sPath[alias] = fileName
     sParam = gParam['SpiderParam']
     sParam[alias] = sParam[name] if name in sParam.keys() else ''
 
 def loadFromDisk(fileName):
-    name = fileName.split('/')[-1].split('.')[0]
+    name = _module_name(fileName)
     spList = gParam['SpiderList']
     # 插件文件被替换后要重新 import：不清 sys.modules 会一直拿到老代码
     sys.modules.pop(name, None)
     sp = SourceFileLoader(name, fileName).load_module().Spider()
     spList[name] = sp
     return spList[name]
+
+def clearSpiderInstances():
+    # 长按刷新：主源与依赖实例全部失效，下次 loadFromDisk 重新 import 修改后的文件
+    gParam['SpiderList'].clear()
+
+def loadBuiltin(name):
+    # 内置脚本（随 python 插件分发，如 db_reader）：直接 import 实例化
+    import importlib
+    module = importlib.import_module(name)
+    sp = module.Spider()
+    gParam['SpiderList'][name] = sp
+    return sp
 
 def str2json(content):
     return json.loads(content)
@@ -163,6 +222,13 @@ def setExtendInfo(ru, extend):
         setter(extend)
     else:
         setattr(ru, 'extend', extend)
+
+# 兼容层：from spider import Spider/BaseSpider 的源（base.spider 别名）
+try:
+    import base.spider as _base_spider
+    sys.modules.setdefault('spider', _base_spider)
+except Exception:
+    pass
 
 gParam = {
     "SpiderList":{},
@@ -184,10 +250,11 @@ def init(ru,extend):
     sParam = gParam['SpiderParam']
     for key in getDependenceList(ru):
         sp = None
-        if key in spList.keys():
-            sp = spList[key]
-        elif key in sPath.keys():
+        if key in sPath.keys():
+            # 依赖源文件可能已被修改：有路径就重新读盘 import，不复用旧实例
             sp = loadFromDisk(sPath[key])
+        elif key in spList.keys():
+            sp = spList[key]
         if sp != None:
             setExtendInfo(sp, sParam[key])
             spoList.append(sp)

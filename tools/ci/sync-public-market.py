@@ -86,7 +86,7 @@ def expected_release_inventory(plan):
     }
     if changed_host:
         version = plan["releaseVersion"]
-        expected[f"Koreplay-mobile-universal-v{version}.apk"] = ("host", version, "all")
+        expected[f"YanPlay-mobile-universal-v{version}.apk"] = ("host", version, "all")
     actual_names = [PurePosixPath(item).name for item in files]
     check(
         expected and sorted(actual_names) == sorted(expected),
@@ -135,7 +135,7 @@ def allowed_market_paths(plan):
     allowed = {"market/catalog.json", "market/SHA256SUMS"}
     if plan.get("changedHostContent"):
         v = plan["releaseVersion"]
-        allowed.add(f"market/packages/host/{v}/all/Koreplay-mobile-universal-v{v}.apk")
+        allowed.add(f"market/packages/host/{v}/all/YanPlay-mobile-universal-v{v}.apk")
     for p in plan.get("changedPlugins") or []:
         allowed.add(f"market/packages/{p['id']}/{p['version']}/{p['abi']}/{p['id']}-{p['abi']}-v{p['version']}.koreplugin")
     return allowed
@@ -597,8 +597,8 @@ def write_summary(summary_lines):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--src-repo", default=os.environ.get("GITHUB_REPOSITORY", "ingriddaleusag-dotcom/Koreplay"))
-    parser.add_argument("--dst-repo", default=os.environ.get("PUBLIC_SITE_REPOSITORY", "ingriddaleusag-dotcom/Koreplay-site"))
+    parser.add_argument("--src-repo", default=os.environ.get("GITHUB_REPOSITORY", "yanwuchenxi/Koreplay"))
+    parser.add_argument("--dst-repo", default=os.environ.get("PUBLIC_SITE_REPOSITORY", "yanwuchenxi/YanPlay-market"))
     parser.add_argument("--tag", default="")
     parser.add_argument("--build-tools", default="")
     parser.add_argument("--work-dir", type=Path)

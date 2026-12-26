@@ -138,7 +138,6 @@ class RfwMdbRatingsTest {
             JSONObject().put("source", "metacritic").put("value", 82),
             JSONObject().put("source", "rogerebert").put("value", 3.5),
             JSONObject().put("source", "tomatoes").put("value", 95),
-            JSONObject().put("source", "trakt").put("value", 92),
             JSONObject().put("source", "tmdb").put("value", 86),
             // A score-only result is normalized to percent even for a ten-point source.
             JSONObject().put("source", "myanimelist").put("score", 84),
@@ -146,10 +145,10 @@ class RfwMdbRatingsTest {
         show(active = false)
 
         listOf("IMDb 8.1", "Letterboxd 4.2", "Metacritic 82", "Roger Ebert 3.5",
-            "烂番茄影评人 95%", "Trakt 92%", "TMDB 86%", "MyAnimeList 84%")
+            "烂番茄影评人 95%", "TMDB 86%", "MyAnimeList 84%")
             .forEach { compose.onNodeWithContentDescription(it).assertExists() }
         listOf("IMDb 8.1/10", "Letterboxd 4.2/5", "Metacritic 82/100", "Roger Ebert 3.5/4",
-            "烂番茄影评人 95", "Trakt 92", "TMDB 86", "MyAnimeList 84")
+            "烂番茄影评人 95", "TMDB 86", "MyAnimeList 84")
             .forEach { compose.onNodeWithContentDescription(it).assertDoesNotExist() }
     }
 

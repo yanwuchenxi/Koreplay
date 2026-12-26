@@ -192,7 +192,7 @@ internal object DoubanTmdbBridge {
     suspend fun ratingItem(tmdbId: Int, isMovie: Boolean): JSONObject? =
         matchToRatingJson(resolve(tmdbId, isMovie))
 
-    /** 将豆瓣评分合并到多平台评分数组首位（去重，不破坏原有 IMDb/Trakt/TMDB/烂番茄 等条目）。 */
+    /** 将豆瓣评分合并到多平台评分数组首位（去重，不破坏原有 IMDb/TMDB/烂番茄 等条目）。 */
     fun mergeWithDouban(
         mdbRatings: JSONArray,
         douban: JSONObject?,

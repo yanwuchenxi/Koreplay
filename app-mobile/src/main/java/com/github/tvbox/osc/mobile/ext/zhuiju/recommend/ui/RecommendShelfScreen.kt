@@ -1421,7 +1421,7 @@ private fun GalleryTitle(title: String, fontSize: androidx.compose.ui.unit.TextU
         color = Prism.colors.textPrimary,
         fontSize = fontSize,
         fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
+        maxLines = 3,
         lineHeight = if (landscape) androidx.compose.ui.unit.TextUnit.Unspecified else 17.sp,
         overflow = TextOverflow.Ellipsis,
     )

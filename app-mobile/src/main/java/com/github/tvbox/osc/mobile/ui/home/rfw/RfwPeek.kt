@@ -58,6 +58,7 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -82,6 +83,8 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.hazeGlass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -344,27 +347,40 @@ internal fun T4ImageView(
  */
 @Composable
 internal fun PeekGlass(e: RfwElement, modifier: Modifier) {
-    val blur = (e.double("blur") ?: 18.0).toFloat()
+    // 与底部导航同参数同实现（navGlassStyle 单一事实源）：frost/blur 不设下限，
+    // 主题 blur 参数不再驱动——此前 sigma18 下限≈31dp 半径把海报糊成白雾，
+    // 底栏 frost=0 是 blur0/depth0 清透镜，观感完全不同（Li 实测）。
     val radius = (e.double("radius") ?: 18.0).toFloat()
-    val tint = RfwArgs.color(e.args["tintColor"]) ?: Color(0x55FFFFFF)
-    val borderColor = RfwArgs.color(e.args["borderColor"]) ?: Color(0x66FFFFFF)
+    val navGlass = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current.navigation.glass
+    val tintRaw = RfwArgs.color(e.args["tintColor"]) ?: Color.White
+    val tint = tintRaw.copy(alpha = com.github.tvbox.osc.mobile.ui.theme.glass.navTintAlpha(navGlass))
+    val borderRaw = RfwArgs.color(e.args["borderColor"]) ?: Color.White
+    val borderColor = borderRaw.copy(alpha = navGlass.edgeLight * 0.8f)
     val corners = RCorners.circular(radius)
     val shape = RfwRRectShape(corners)
     val host = LocalRfwPeekHost.current
-    val density = LocalDensity.current.density
     val haze = host.hazeState
+    val light = tintRaw.luminance() > 0.5f
     var m = modifier.clip(shape)
-    if (haze != null && blur > 0f) {
-        m = m.hazeBlur(
-            input = HazeInput.Backdrop(haze),
-            style = HazeBlurStyle {
-                blurRadius(blurRadiusDpForSigma(blur, density).dp)
-                colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
-            },
-        )
+    if (haze != null) {
+        m = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            m.hazeGlass(
+                input = HazeInput.Backdrop(haze),
+                style = com.github.tvbox.osc.mobile.ui.theme.glass.navGlassStyle(
+                    navGlass, RoundedCornerShape(radius.dp), tint, light,
+                ),
+            )
+        } else {
+            m.hazeBlur(
+                input = HazeInput.Backdrop(haze),
+                style = HazeBlurStyle {
+                    blurRadius((navGlass.frost * 36f).dp)
+                    colorEffects(listOf(HazeColorEffect.tint(tint)))
+                },
+            )
+        }
     }
-    val decoration = RDecoration(color = tint, corners = corners, border = RBorder(RSide(borderColor, 1f), RSide(borderColor, 1f), RSide(borderColor, 1f), RSide(borderColor, 1f)))
-    // DecoratedBox 不加 padding（和 Container 不同），子节点贴边
+    val decoration = RDecoration(color = if (haze != null) Color.Transparent else tint, corners = corners, border = RBorder(RSide(borderColor, 1f), RSide(borderColor, 1f), RSide(borderColor, 1f), RSide(borderColor, 1f)))
     FProxy(m.rfwDecoration(decoration), slot(e.child()))
 }
 

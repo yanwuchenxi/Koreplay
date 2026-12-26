@@ -2,7 +2,9 @@
   <a href="kiju.png"><img src="kiju.png" width="156" height="156" alt="Koreplay 官方吉祥物可啾，一只头顶红黄天线、正挥着翅膀的蓝色小企鹅"></a>
 </p>
 
-<h1 align="center">Koreplay</h1>
+<h1 align="center">YanPlay</h1>
+
+<p align="center"><em>YanPlay 是 Koreplay（AGPL-3.0）的个人主权 Fork，插件签发与分发由维护者自行掌控；上游出处见 NOTICE。</em></p>
 
 <p align="center">
   <strong>为 Android 手机和平板设计的媒体播放器，兼容 TVBox 配置。</strong><br>
@@ -16,13 +18,13 @@
 </p>
 
 <p align="center">
-  <a href="https://ingriddaleusag-dotcom.github.io/Koreplay-site/"><strong>官方网站</strong></a> ·
-  <a href="https://github.com/ingriddaleusag-dotcom/Koreplay-site/releases/latest"><strong>下载安装包</strong></a> ·
+  <a href="https://yanwuchenxi.github.io/YanPlay-market/"><strong>官方网站</strong></a> ·
+  <a href="https://github.com/yanwuchenxi/Koreplay/releases/latest"><strong>下载安装包</strong></a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#功能概览">功能概览</a> ·
   <a href="#常见问题">常见问题</a> ·
   <a href="#开发指南">开发指南</a> ·
-  <a href="https://github.com/ingriddaleusag-dotcom/Koreplay-site/issues">反馈问题</a>
+  <a href="https://github.com/yanwuchenxi/Koreplay/issues">反馈问题</a>
 </p>
 
 <p align="center">
@@ -33,11 +35,11 @@
 
 准备一台 **Android 8.0 及以上的 ARM 手机或平板**，以及你有权使用的媒体接口。Koreplay 不内置媒体源，也不托管或分发影视及直播内容。
 
-1. **安装本体。** 从 [GitHub Releases](https://github.com/ingriddaleusag-dotcom/Koreplay-site/releases) 下载并安装文件名含 `mobile-universal` 的 `.apk`。同一个 APK 兼容 ARM32 和 ARM64。
+1. **安装本体。** 从 [GitHub Releases](https://github.com/yanwuchenxi/Koreplay/releases) 下载并安装文件名含 `mobile-universal` 的 `.apk`。同一个 APK 兼容 ARM32 和 ARM64。
 2. **连接插件市场。** 首次打开应用，点「文件管理」旁的「插件管理」→「浏览插件市场」→「添加 JSON 市场源」。粘贴以下地址，点「保存并连接」。
 
    ```text
-   https://ingriddaleusag-dotcom.github.io/Koreplay-site/market/catalog.json
+   https://yanwuchenxi.github.io/YanPlay-market/catalog.json
    ```
 
 3. **安装界面和播放器。** 首次使用建议装 **Koreplay 界面 + Media3 / Exo 播放器**。如果接口依赖脚本，再按[插件选择表](#插件选择)安装对应的运行环境。按提示重新打开应用，看到主界面即表示界面插件已加载。
@@ -55,12 +57,12 @@
 | 读取普通 JSON / XML 列表 | 无需额外的脚本运行环境 |
 | 运行 JAR、JavaScript 或 Python 脚本 | 分别安装 Java、QuickJS 或 Python |
 | 加载路径以 `index.js.md5` 结尾的接口 | Node.js，支持查询参数和片段 |
-| 查看追更周历、推荐和剧评 | [追剧扩展](#追更与-trakt) |
+| 查看追更周历、推荐和剧评 | [追剧扩展](#追更周历) |
 | 导入本地项目、安装 npm 依赖、管理进程和日志 | Node.js 运行时及 [Node.js 项目管理器](docs/移动端Node项目管理器.md) |
 
 **手动安装**　在「插件管理」的「插件中心」查看当前应用进程的架构（ABI）。ARM64 对应 `arm64-v8a`，ARM32 对应 `armeabi-v7a`。用「本地导入」多选匹配的 `.koreplugin` 文件，或使用「直链安装」。应用会核验签名、完整性、架构与接口兼容性，插件变更在重新打开应用后生效。
 
-**检查更新**　进入「设置 → 其他 → 插件管理」查看可更新的组件。本体和插件独立发版，单次 Release 可能只包含变更的文件。缺少某个插件时，到市场按架构查找。手动下载可对照[官网版本目录](https://ingriddaleusag-dotcom.github.io/Koreplay-site/)或对应 Release 的 `SHA256SUMS` 校验文件。
+**检查更新**　进入「设置 → 其他 → 插件管理」查看可更新的组件。本体和插件独立发版，单次 Release 可能只包含变更的文件。缺少某个插件时，到市场按架构查找。手动下载可对照[官网版本目录](https://yanwuchenxi.github.io/YanPlay-market/)或对应 Release 的 `SHA256SUMS` 校验文件。
 
 ## 功能概览
 
@@ -83,17 +85,13 @@
 
 </details>
 
-### 追更与 Trakt
+### 追更周历
 
-安装追剧扩展后，在剧集详情页点「追更」，就能把剧集加入本机周历。**本机已有追更记录或已连接 Trakt** 时，导航栏才会显示「周历」。你可以按日期查看更新，点集号标记看过，或长按标记到这一集为止。
+安装追剧扩展后，在剧集详情页点「追更」，就能把剧集加入本机周历。**本机已有追更记录**时，导航栏才会显示「周历」。你可以按日期查看更新，点集号标记看过，或长按标记到这一集为止。追更与观看进度只保存在本机，资料与排期来自 TMDB。
 
 周历按设备所在时区显示排期。播放已追更的剧集时，如果能匹配到季号和集号，且视频时长至少 60 秒，看到 **85%** 就会自动标记为看过。
 
-要在多台设备间同步待看列表和已看集数，进入「设置 → 服务与存储 → 追更与剧评」连接自己的 [Trakt](https://trakt.tv) 账号。离线操作会进入队列，联网后再同步。断开连接会清除本机授权令牌并保留本机追更记录。
-
-[体验周历](https://ingriddaleusag-dotcom.github.io/Koreplay-site/?trakt=week) · [体验追更卡](https://ingriddaleusag-dotcom.github.io/Koreplay-site/?trakt=card) · [Trakt 接入说明](https://ingriddaleusag-dotcom.github.io/Koreplay-site/trakt/) · [隐私政策](https://ingriddaleusag-dotcom.github.io/Koreplay-site/privacy/)
-
-Koreplay uses Trakt but is not endorsed or certified by Trakt.
+[隐私政策](https://yanwuchenxi.github.io/YanPlay-market/privacy/)
 
 ## 常见问题
 
@@ -116,7 +114,7 @@ Koreplay uses Trakt but is not endorsed or certified by Trakt.
 <details>
 <summary><strong>找不到推荐、周历、短剧或 TMDB 资料？</strong></summary>
 
-- 推荐和周历依赖追剧扩展。在「设置 → 个性化 → 追剧推荐」启用推荐，周历的显示条件见[追更与 Trakt](#追更与-trakt)。
+- 推荐和周历依赖追剧扩展。在「设置 → 个性化 → 追剧推荐」启用推荐，周历的显示条件见[追更周历](#追更周历)。
 - 短剧需要当前接口包含短剧源。检查「设置 → 个性化 → 底部导航栏」中是否隐藏了入口，或将它收进了「更多」。
 - TMDB 元数据需要在「设置 → TMDB 配置」填写自己申请的 API Read Access Token，打开「启用 TMDB 集成」并保存。
 
@@ -126,15 +124,6 @@ Koreplay uses Trakt but is not endorsed or certified by Trakt.
 <summary><strong>找不到「Node.js 项目」或提示项目执行接口不可用？</strong></summary>
 
 在「设置 → 服务与存储」查找「Node.js 项目」。安装界面、Node.js 运行时和项目管理器扩展后，重新打开应用。运行本地项目需要本体和 Node.js 运行时都支持项目执行 API v1。详见[安装与兼容性说明](docs/移动端Node项目管理器.md)。
-
-</details>
-
-<details>
-<summary><strong>Trakt 授权后没有跳回应用，或同步遇到限制？</strong></summary>
-
-在回调页点「返回 Koreplay」，或复制浏览器地址栏中的完整链接，回到「追更与剧评」点「粘贴授权链接」。也可选择设备码连接。请勿公开授权链接。
-
-遇到账号上限时，先在 Trakt 整理待看列表再重试。提示「Trakt 未收录」时，核对剧名及年份，暂时无法匹配的条目可能无法同步。
 
 </details>
 
@@ -159,7 +148,7 @@ sh ./gradlew :app-mobile:assembleUniversalDebug
 Debug 包使用独立包名，内置界面、运行环境、播放器和源码中的扩展，可与正式版共存。正式版按组件签名和打包。具体工具链版本、测试命令和发布流程见[开发、构建与发布](docs/开发构建与发布.md)。
 
 > [!IMPORTANT]
-> Fork 或自行编译分发前，请[替换为自己的 Trakt 应用](#替换为自己的-trakt-应用)，配置自己的 Client ID、包名、回调域名和签名，并遵守[分发要求](#来源与许可)。
+> Fork 或自行编译分发前，请配置自己的包名和签名，并遵守[分发要求](#来源与许可)。
 
 ### 项目结构
 
@@ -243,50 +232,11 @@ flowchart TD
 | [短剧详情扩展与互动](docs/source-protocol/短剧详情扩展与互动.md) | 评论、弹幕、剧评及影人数据 |
 | [短剧 HTTP 接口协议](docs/source-protocol/短剧HTTP接口协议.md) | `type=4` 短剧源的请求与响应格式 |
 
-### 替换为自己的 Trakt 应用
-
-内置的 `TraktConfig.DEFAULT_CLIENT_ID` 属于 Koreplay 官方应用，回调与官方签名绑定。仅在本机调试且不向他人分发时可以暂用内置值。Fork 或自行编译分发时，必须注册独立应用，以免共用 API 额度或发生回调冲突。
-
-<details>
-<summary><strong>展开注册、配置和验证清单</strong></summary>
-
-#### 1. 在 Trakt 注册应用
-
-1. 登录 Trakt，打开 <https://trakt.tv/oauth/applications>，新建应用（New Application）。
-2. 名称与描述填写你自己的项目信息。**Redirect URI** 填写你将托管回调页的 HTTPS 地址，例如 `https://<用户名>.github.io/<站点仓库>/trakt/callback/`，每行一个；设备码登录不需要回调地址。
-3. 保存后复制 **Client ID**。Koreplay 只使用授权码 + PKCE 与设备码两种流程，不需要、也不应在代码或安装包中放置 Client Secret。
-4. 准备公开分发前，按 Trakt 的要求提交应用审核，并在应用的「关于」页面与网站上注明 `<你的应用名> uses Trakt but is not endorsed or certified by Trakt.`；对外介绍时不要把 Trakt 功能与获取影视内容放在一起宣传。
-
-#### 2. 修改源码与网站
-
-下表列出需要替换的官方应用信息。源码路径中的 `…` 代表 `app-mobile/src/main/java/com/github/tvbox/osc/mobile`。
-
-| 位置 | 需要修改的内容 |
-| --- | --- |
-| `…/ext/zhuiju/trakt/TraktConfig.kt` | `DEFAULT_CLIENT_ID` 改为你的 Client ID；`REDIRECT_URI` 改为你的回调地址（须与 Trakt 后台填写的完全一致，包括末尾的 `/`）；`USER_AGENT` 改为你的应用名 |
-| `…/security/OAuthCallbackLinks.kt` | `HOST`、`PATH` 改为回调地址的域名与路径，否则回调会被安全校验拒绝 |
-| `app-mobile/src/main/AndroidManifest.xml` | `OAuthCallbackActivity` 中 `autoVerify` App Link 的 `android:host` 与 `android:path` |
-| `app-mobile/build.gradle` | `applicationId` 与 `manifestPlaceholders.deepLinkScheme`（正式版 `koreplay`、Debug 版 `koreplay-debug`），避免与官方版同时安装时争抢回调 |
-| `website/trakt/callback/index.html` | 跳回应用使用的 scheme 与包名（`koreplay`、`koreplay-debug`、`com.koreplay.mobile`、`com.koreplay.mobile.debug`） |
-| `website-domain/.well-known/assetlinks.json` | `package_name` 与你的签名证书 SHA-256 指纹；该文件必须位于回调域名根路径的 `/.well-known/` 下 |
-| [部署官网](.github/workflows/deploy-site.yml)、[正式发布](.github/workflows/release.yml)、[同步市场](.github/workflows/sync-public-market.yml) | 将工作流中的 `PUBLIC_SITE_REPOSITORY` 和 App Links 发布目标改为自己的仓库，或使用自己的托管方式 |
-| [OAuthCallbackLinksTest.kt](app-mobile/src/test/java/com/github/tvbox/osc/mobile/security/OAuthCallbackLinksTest.kt) | 测试中的回调地址 |
-
-使用自己控制的 HTTPS 回调页接收 `code` 与 `state` 并转交给应用。发布网站时，同步替换 Trakt 接入说明、隐私政策与支持链接。
-
-#### 3. 验证
-
-- 构建 `:app-mobile:assembleUniversalDebug`，在「设置 → 服务与存储 → 追更与剧评」中分别走通浏览器授权、粘贴授权链接和设备码三种连接方式；
-- 运行单元测试，确认 `OAuthCallbackLinksTest` 通过；
-- 安装正式签名包后，执行 `adb shell pm get-app-links <你的包名>` 确认 App Link 已验证。未验证时授权会经由静态回调页跳回，仍可完成登录。
-
-</details>
-
 ## 反馈与贡献
 
-**报告问题**　先在[公开 Issues](https://github.com/ingriddaleusag-dotcom/Koreplay-site/issues) 搜索相似问题。新建问题时，请附上复现步骤、预期和实际结果、本体与插件版本、Android 版本及 ABI。可在「设置 → 服务与存储 → 日志与诊断」获取日志，分享前请移除账号、Cookie、令牌、授权链接和私有接口地址。
+**报告问题**　先在[公开 Issues](https://github.com/yanwuchenxi/Koreplay/issues) 搜索相似问题。新建问题时，请附上复现步骤、预期和实际结果、本体与插件版本、Android 版本及 ABI。可在「设置 → 服务与存储 → 日志与诊断」获取日志，分享前请移除账号、Cookie、令牌、授权链接和私有接口地址。
 
-**参与开发**　较大改动请先在[源码仓库](https://github.com/ingriddaleusag-dotcom/Koreplay/issues)讨论范围。[提交 PR](https://github.com/ingriddaleusag-dotcom/Koreplay/pulls) 时说明动机、改动和验证方法。
+**参与开发**　较大改动请先在[源码仓库](https://github.com/yanwuchenxi/Koreplay/issues)讨论范围。[提交 PR](https://github.com/yanwuchenxi/Koreplay/pulls) 时说明动机、改动和验证方法。
 
 - 界面调整请附目标设备截图。播放、音轨、字幕和投屏改动请在真机验证。
 - 修改插件接口或资源 ID 前，先阅读 [API 维护规则](tools/plugin-api/维护说明.txt)，并运行 `:app-mobile:testIndependentPluginBoundary` 检查兼容性。

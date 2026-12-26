@@ -152,6 +152,14 @@ class HomeViewModel : ViewModel() {
             }
             if (force || ApiConfig.get().sourceBeanList.isEmpty()) {
                 sourcesReady = false
+                if (force) {
+                    // 强制刷新接口与长按站点同语义：JS 模块源文件缓存一并失效，
+                    // 改过的本地/远程 .js 重新抓取（py 本就每次重下载，jar 强制重拉）
+                    withContext(Dispatchers.IO) {
+                        runCatching { com.github.tvbox.osc.util.FileUtils.clearJsSourceCache() }
+                        runCatching { com.github.tvbox.osc.viewmodel.SourceViewModel.clearRuntimeCache() }
+                    }
+                }
                 // 冷启动：接口和爬虫还在初始化，先把上次的首页铺出来
                 if (!force) showLatestSnapshot()
                 if (!initConfig(activity, useCache = !force)) {
@@ -304,6 +312,26 @@ class HomeViewModel : ViewModel() {
             staleFeeds.remove(cacheKeyOf(typeId, filters))
         }
         viewModelScope.launch { loadList(refresh = true) }
+    }
+
+    /**
+     * 长按站点胶囊：失效该站 spider 实例与源文件缓存，重新读取本地 py/js 源文件
+     * 并 init，再拉分类与首页内容。改完源文件长按即可生效，无需重启；
+     * 不换站、不重拉接口配置（那是长按 logo 的强制刷新接口）。
+     */
+    fun refreshSite() {
+        val key = _state.value.sourceKey
+        if (key.isBlank()) return
+        categoryCache.clear()
+        staleFeeds.clear()
+        shownSnapshot = null
+        _actionMessage.value = "正在重新加载源文件并刷新..."
+        startHomeLoad {
+            withContext(Dispatchers.IO) {
+                runCatching { ApiConfig.get().invalidateSpider(key) }
+            }
+            loadHome()
+        }
     }
 
     /** 按 key 换首页站源 */

@@ -41,6 +41,11 @@ public class JsLoader {
         recentKey = "";
     }
 
+    /** 长按刷新：销毁全部 JS spider 实例与 jsapi 类缓存，下次 getSpider 重新读源文件并 init。 */
+    public synchronized void invalidate() {
+        clear();
+    }
+
     public static void stopAll() {
         for (Spider spider : spiders.values()){
             spider.cancelByTag();

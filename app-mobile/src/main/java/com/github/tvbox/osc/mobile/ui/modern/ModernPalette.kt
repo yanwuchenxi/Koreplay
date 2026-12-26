@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones
+import com.github.tvbox.osc.mobile.ui.theme.isGlassUi
 
 /**
  * 「现代」界面的取色：全部从当前 MaterialTheme 推导，所以深浅模式、OLED、背景染色、
@@ -45,7 +46,8 @@ data class ModernPalette(
 fun modernPalette(): ModernPalette {
     val scheme = MaterialTheme.colorScheme
     val tones = LocalAccentTones.current
-    val glass = scheme.surface.alpha < 0.5f
+    // 壁纸透明 surface 或全界面液态玻璃开关开启时都走玻璃取色
+    val glass = scheme.surface.alpha < 0.5f || isGlassUi()
     val dark = if (glass) scheme.onSurface.luminance() > 0.5f else scheme.background.luminance() < 0.4f
     val accent = if (dark) tones.dark else tones.light
     val onAccent = if (dark) tones.onDark else tones.onLight
@@ -55,12 +57,12 @@ fun modernPalette(): ModernPalette {
         dark = dark,
         canvas = if (glass) Color.Transparent else scheme.background,
         card = when {
-            glass && dark -> Color.Black.copy(alpha = 0.32f)
-            glass -> Color.White.copy(alpha = 0.55f)
+            glass && dark -> Color.Black.copy(alpha = 0.55f)
+            glass -> Color.White.copy(alpha = 0.74f)
             else -> scheme.surface
         },
         fill = when {
-            glass -> base.copy(alpha = if (dark) 0.14f else 0.10f)
+            glass -> base.copy(alpha = if (dark) 0.18f else 0.16f)
             else -> base.copy(alpha = if (dark) 0.10f else 0.055f)
         },
         fillStrong = base.copy(alpha = if (dark) 0.20f else 0.10f),

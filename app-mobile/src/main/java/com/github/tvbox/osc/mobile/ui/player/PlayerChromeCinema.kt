@@ -312,17 +312,42 @@ internal fun CinemaFullscreenChrome(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             GlassCircle(CinemaIcons.Back, "退出全屏", icon = 18.dp, onClick = onBack)
-            Spacer(Modifier.width(10.dp))
-            GlassCapsule(height = 40.dp) {
-                Glyph(CinemaIcons.Pip, "画中画", box = 40.dp, icon = 21.dp, onClick = onPip)
-                Glyph(CinemaIcons.Cast, "投屏", box = 40.dp, icon = 21.dp) { onOpen(PlayerSheet.Cast) }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(
+                    title,
+                    color = Color.White,
+                    // 与隐藏控制栏时 OSD 标题同字号
+                    fontSize = session.osdFontSize.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(shadow = TextShade),
+                )
+                val topSubline = listOfNotNull(
+                    episodeName.ifBlank { null },
+                    resolutionLabel(session.videoSizeText),
+                    meta.ifBlank { null },
+                ).joinToString("  ·  ")
+                if (topSubline.isNotEmpty()) {
+                    Text(
+                        topSubline,
+                        color = White72,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = Mono.merge(TextStyle(shadow = TextShade)),
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
             }
-            Spacer(Modifier.weight(1f))
             if (!portrait) {
                 StatusLine(session)
                 Spacer(Modifier.width(12.dp))
             }
             GlassCapsule(height = 40.dp) {
+                Glyph(CinemaIcons.Pip, "画中画", box = 40.dp, icon = 21.dp, onClick = onPip)
+                Glyph(CinemaIcons.Cast, "投屏", box = 40.dp, icon = 21.dp) { onOpen(PlayerSheet.Cast) }
                 DanmakuGlyph(session, box = 40.dp, icon = 21.dp)
                 Glyph(CinemaIcons.Engine, "切换播放器", box = 40.dp, icon = 21.dp) { onOpen(PlayerSheet.Engine) }
                 Glyph(CinemaIcons.More, "更多", box = 40.dp, icon = 21.dp) { menu = !menu }
@@ -348,49 +373,8 @@ internal fun CinemaFullscreenChrome(
                 .padding(start = side, end = side, bottom = if (navBottom > 0.dp) navBottom + 4.dp else 12.dp),
         ) {
             Row(verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f)) {
-                    if (hasTmdb) {
-                        val maxWidth = (config.screenWidthDp * (if (portrait) 0.66f else 0.4f)).coerceIn(160f, 440f).dp
-                        // TmdbSnapshotRow 自带 6dp 起始留白，往回挪一点与下面的文字对齐
-                        Box(Modifier.offset(x = (-6).dp)) {
-                            TmdbSnapshotRow(
-                                logoUrl = tmdbLogoUrl,
-                                title = tmdbTitle,
-                                cast = tmdbCast,
-                                compact = true,
-                                maxWidth = maxWidth,
-                                onOpenPerson = onOpenTmdbPerson,
-                            )
-                        }
-                    } else {
-                        Text(
-                            title,
-                            color = Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.2).sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(shadow = TextShade),
-                        )
-                    }
-                    val subline = listOfNotNull(
-                        episodeName.ifBlank { null },
-                        resolutionLabel(session.videoSizeText),
-                        if (hasTmdb) null else meta.ifBlank { null },
-                    ).joinToString("  ·  ")
-                    if (subline.isNotEmpty()) {
-                        Text(
-                            subline,
-                            color = White72,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = Mono.merge(TextStyle(shadow = TextShade)),
-                            modifier = Modifier.padding(top = 3.dp),
-                        )
-                    }
-                }
+                // 标题/备注统一在顶部，底部只留操作
+                Spacer(Modifier.weight(1f))
                 Spacer(Modifier.width(16.dp))
                 // 右侧操作：图标外缘与进度条右端对齐
                 Row(Modifier.offset(x = 8.dp), verticalAlignment = Alignment.CenterVertically) {

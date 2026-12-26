@@ -48,6 +48,32 @@ public class M3u8 {
 
     public static int currentAdCount;
 
+    /**
+     * currentAdCount 是静态字段，一轮 purify 的执行与计数读取必须在同一把锁内成对完成，
+     * 否则正播/预取等并发调用会互相清零/累加串账。调用方统一走 purifyLocked 入口。
+     * （借鉴 tvbox-mobile 的同名改进。）
+     */
+    public static final Object PURIFY_LOCK = new Object();
+
+    /** purifyLocked 的原子结果：净化后文本 + 本轮删段数（同一把锁内取走，不串账）。 */
+    public static class PurifyOutcome {
+        public final String text;
+        public final int adCount;
+
+        PurifyOutcome(String text, int adCount) {
+            this.text = text;
+            this.adCount = adCount;
+        }
+    }
+
+    /** 在 PURIFY_LOCK 内执行 purify 并原子取走本轮计数。 */
+    public static PurifyOutcome purifyLocked(String tsUrlPre, String m3u8content) {
+        synchronized (PURIFY_LOCK) {
+            String text = purify(tsUrlPre, m3u8content);
+            return new PurifyOutcome(text, currentAdCount);
+        }
+    }
+
     public static boolean isAd(String regex) {
         return regex.contains(TAG_DISCONTINUITY) || regex.contains(TAG_MEDIA_DURATION) || regex.contains(TAG_ENDLIST) || regex.contains(TAG_KEY) || regex.contains(TAG_CUE_OUT) || regex.contains(TAG_CUE_IN) || regex.contains(TAG_DATERANGE) || M3u8.isDouble(regex);
     }

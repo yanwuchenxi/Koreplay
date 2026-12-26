@@ -30,13 +30,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.theme.themedShape
+import com.github.tvbox.osc.mobile.ui.component.posterTitleNoBreak
 
 /** 海报卡：圆角海报 + 底部渐变里的备注 + 右上年份玻璃角标 + 下方片名 */
 @Composable
 fun ModernPosterCard(
     item: VodItem,
     modifier: Modifier = Modifier,
-    ratio: Float = 0.75f,
+    ratio: Float = 2f / 3f,
     oval: Boolean = false,
     caption: String? = null,
     onClick: () -> Unit,
@@ -90,14 +91,16 @@ fun ModernPosterCard(
             }
         }
         Spacer(Modifier.height(7.dp))
+        // 标题最长 3 行：网格行高按最高卡自动撑开，海报按宽定高不会被挤压
         Text(
-            stripTags(item.name),
+            posterTitleNoBreak(stripTags(item.name)),
             color = palette.label,
             fontSize = 13.5.sp,
+            lineHeight = 18.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 1,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         )
         // 传了 caption 的列表（搜索「全部」页的站源名）每张都占这一行，哪怕某张为空，同一行卡片底边对齐
         val sub = caption ?: if (oval) stripTags(item.note) else null

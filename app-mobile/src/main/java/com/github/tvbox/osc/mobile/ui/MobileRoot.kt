@@ -132,10 +132,10 @@ import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.data.HomeViewModel
 import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.ui.detail.DetailScreen
-import com.github.tvbox.osc.mobile.ui.glass.GlassSurface
+import com.github.tvbox.osc.mobile.ui.theme.glass.GlassSurface
+import com.github.tvbox.osc.mobile.ui.theme.glass.LocalHazeState
+import com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor
 import com.github.tvbox.osc.mobile.ui.home.HomeScreen
-import com.github.tvbox.osc.mobile.ui.home.OpenSourceEnvelopeDialog
-import com.github.tvbox.osc.mobile.ui.home.OpenSourceLetterPrefs
 import com.github.tvbox.osc.mobile.ui.settings.ApiConfigScreen
 import com.github.tvbox.osc.mobile.ui.settings.ApiPickerDialog
 import com.github.tvbox.osc.mobile.ui.settings.AboutDialog
@@ -296,16 +296,6 @@ fun MobileRoot() {
     /** 首页主题打开了二级分类页：这时不显示底部导航 */
     var homeSubPage by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
-    var showOpenSourceLetter by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(tab) {
-        if (tab == Tab.Home && OpenSourceLetterPrefs.shouldAutoShow()) {
-            kotlinx.coroutines.delay(450)
-            if (tab == Tab.Home && OpenSourceLetterPrefs.shouldAutoShow()) {
-                OpenSourceLetterPrefs.markAutoShownThisSession()
-                showOpenSourceLetter = true
-            }
-        }
-    }
     var showApiPicker by remember { mutableStateOf(false) }
     var showPush by rememberSaveable { mutableStateOf(false) }
     var pendingLocalVideo by rememberSaveable { mutableStateOf<String?>(null) }
@@ -940,6 +930,7 @@ fun MobileRoot() {
 
     androidx.compose.runtime.CompositionLocalProvider(
         com.github.tvbox.osc.mobile.extension.LocalExtensionNavigator provides extensionNavigator,
+        LocalHazeState provides hazeState,
     ) {
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
@@ -1041,7 +1032,7 @@ fun MobileRoot() {
                     Modifier
                         .fillMaxSize()
                         .nestedScroll(navScrollConnection)
-                        .hazeSource(hazeState),
+                        .hazeSource(hazeState, zIndex = 1f),
                 ) {
                     Box(Modifier.weight(1f)) {
                         AnimatedContent(
@@ -1089,6 +1080,7 @@ fun MobileRoot() {
                                 },
                                 onLoadMore = homeVm::loadMore,
                                 onRefresh = homeVm::refresh,
+                                onRefreshSite = homeVm::refreshSite,
                                 onSwitchSite = { key ->
                                     if (com.github.tvbox.osc.api.ApiConfig.get().getSource(key)?.isPush == true) showPush = true
                                     else homeVm.switchSiteByKey(key)
@@ -1210,7 +1202,7 @@ fun MobileRoot() {
                                     val extScheme = MaterialTheme.colorScheme
                                     if (!wallpaperAwareExtension) {
                                         com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim(
-                                            lightIcons = extScheme.background.isDarkTone(),
+                                            lightIcons = extScheme.onSurface.isLightTone(),
                                         )
                                     }
                                     Box(
@@ -1311,27 +1303,11 @@ fun MobileRoot() {
                 )
                 if (tab == Tab.Home && tmdbStack.isEmpty() && !homeSubPage && !imeVisible &&
                     !showPush && !showApiPicker && openingItem == null && tmdbMatchLoading == null) {
-                    val starState = com.github.tvbox.osc.mobile.plugins.rememberOpenSourceStarState()
-                    com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
-                        com.github.tvbox.osc.mobile.plugins.OpenSourceStarStartupDialog(
-                            state = starState,
-                            onStar = {
-                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-                                com.github.tvbox.osc.mobile.plugins.openOpenSourceStarRepo(context)
-                            },
-                            onDismissOnce = {
-                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-                            },
-                            onNeverRemind = {
-                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForever(context)
-                            },
-                        )
-                    }
                     val updates = marketState?.value?.homeUpdates.orEmpty()
                     val previewUpdateNames = if (com.github.tvbox.osc.mobile.BuildConfig.DEBUG &&
                         activity?.intent?.getBooleanExtra("debug_preview_update_notice", false) == true &&
                         updates.isEmpty()
-                    ) listOf("Koreplay 本体", "界面插件") else updates.map { it.name }
+                    ) listOf("YanPlay 本体", "界面插件") else updates.map { it.name }
                     var updateNoticeHeight by remember { mutableStateOf(0.dp) }
                     if (previewUpdateNames.isNotEmpty()) {
                         Box(
@@ -1506,7 +1482,7 @@ fun MobileRoot() {
             Page.ThemeSetting -> Box(
                 Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
+                    .background(pageCanvasColor()),
             ) {
                 com.github.tvbox.osc.mobile.ui.settings.ThemeSettingScreen(onBack = {
                     navForward = false
@@ -1517,7 +1493,7 @@ fun MobileRoot() {
             Page.RfwTheme -> Box(
                 Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
+                    .background(pageCanvasColor()),
             ) {
                 com.github.tvbox.osc.mobile.ui.home.RfwThemeScreen(onBack = {
                     navForward = false
@@ -1525,7 +1501,7 @@ fun MobileRoot() {
                 })
             }
 
-            Page.NavigationSetting -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Page.NavigationSetting -> Box(Modifier.fillMaxSize().background(pageCanvasColor())) {
                 com.github.tvbox.osc.mobile.ui.settings.NavigationSettingScreen(
                     items = navigationItems,
                     onBack = { navForward = false; page = Page.Tabs },
@@ -1596,7 +1572,7 @@ fun MobileRoot() {
             Page.WallpaperSetting -> Box(
                 Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
+                    .background(pageCanvasColor()),
             ) {
                 com.github.tvbox.osc.mobile.ui.settings.WallpaperSettingScreen(
                     onBack = {
@@ -1613,7 +1589,7 @@ fun MobileRoot() {
             Page.WallpaperLibrary -> Box(
                 Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
+                    .background(pageCanvasColor()),
             ) {
                 com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperLibraryScreen(onBack = {
                     navForward = false
@@ -1624,7 +1600,7 @@ fun MobileRoot() {
             Page.NodeWebview -> Box(
                 Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
+                    .background(pageCanvasColor()),
             )
 
             Page.Search -> WallpaperBackground(Modifier.fillMaxSize()) {
@@ -1848,24 +1824,7 @@ fun MobileRoot() {
     if (showAbout) {
         AboutDialog(
             version = versionName(context),
-            onOpenLetter = {
-                showAbout = false
-                showOpenSourceLetter = true
-            },
             onDismiss = { showAbout = false },
-        )
-    }
-
-    if (showOpenSourceLetter) {
-        OpenSourceEnvelopeDialog(
-            onKeepForLater = {
-                OpenSourceLetterPrefs.markAutoShownThisSession()
-                showOpenSourceLetter = false
-            },
-            onDestroyForever = {
-                OpenSourceLetterPrefs.markDestroyed()
-                showOpenSourceLetter = false
-            },
         )
     }
 
@@ -2630,7 +2589,7 @@ private fun InlineEpisodeSheet(
                         // 真毛玻璃：Haze 取 TMDB 页实时内容的背景模糊
                         Modifier
                             .hazeBlur(
-                                HazeInput.Sources(hazeState),
+                                HazeInput.Sources(hazeState, selection = dev.chrisbanes.haze.HazeSourceSelection.Behind.where { it.key != com.github.tvbox.osc.mobile.ui.theme.glass.HazeHomeListKey }),
                                 HazeMaterials.regular(Color.White),
                             )
                             .background(
@@ -2754,6 +2713,7 @@ private fun BottomNavBar(
 
     GlassSurface(
         hazeState = hazeState,
+        excludeHomeList = true,
         shape = shape,
         radius = 25.dp,
         tint = barTint,
@@ -2835,15 +2795,16 @@ private fun ModernLiquidNavBar(
     val tones = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
     // 玻璃深浅：壁纸下随文字模式反切（浅字 → 白玻璃深图标），否则跟页面底色
-    val glassLight = if (wallpaper.isActive) wallpaper.useLightText else scheme.background.isLightTone()
+    val glassLight = if (wallpaper.isActive) wallpaper.useLightText else !scheme.onSurface.isLightTone() // 玻璃模式 background 透明，改按 onSurface 判主题明暗
     val accent = if (glassLight) tones.light else tones.dark
     val idle = if (glassLight) Color.Black.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.7f)
     val shape = RoundedCornerShape(50)
     val entries = visibleTabs(shortDramaAvailable)
     val selectedIndex = entries.indexOf(current).coerceAtLeast(0)
 
-    com.github.tvbox.osc.mobile.ui.glass.LiquidGlass(
+    com.github.tvbox.osc.mobile.ui.theme.glass.LiquidGlass(
         hazeState = hazeState,
+        excludeHomeList = true,
         shape = shape,
         tint = if (glassLight) Color.White.copy(alpha = 0.5f) else Color(0xFF1C1C1E).copy(alpha = 0.42f),
         specularIntensity = if (glassLight) 0.34f else 0.16f,
@@ -2924,7 +2885,7 @@ private fun SideNavRail(
     val showLabels = themeConfig.navLabels
 
     // 选中色/未选中色：现代按玻璃深浅取强调色，经典沿用底栏的壁纸反切规则
-    val glassLight = if (wallpaper.isActive) wallpaper.useLightText else scheme.background.isLightTone()
+    val glassLight = if (wallpaper.isActive) wallpaper.useLightText else !scheme.onSurface.isLightTone() // 玻璃模式 background 透明，改按 onSurface 判主题明暗
     val accent = if (modern) (if (glassLight) tones.light else tones.dark) else scheme.primary
     val idle = when {
         modern -> if (glassLight) Color.Black.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.7f)
@@ -2986,8 +2947,9 @@ private fun SideNavRail(
     }
 
     if (modern) {
-        com.github.tvbox.osc.mobile.ui.glass.LiquidGlass(
+        com.github.tvbox.osc.mobile.ui.theme.glass.LiquidGlass(
             hazeState = hazeState,
+            excludeHomeList = true,
             shape = shape,
             tint = if (glassLight) Color.White.copy(alpha = 0.5f) else Color(0xFF1C1C1E).copy(alpha = 0.42f),
             specularIntensity = if (glassLight) 0.34f else 0.16f,
@@ -3004,6 +2966,7 @@ private fun SideNavRail(
         }
         GlassSurface(
             hazeState = hazeState,
+            excludeHomeList = true,
             shape = shape,
             radius = 25.dp,
             tint = barTint,

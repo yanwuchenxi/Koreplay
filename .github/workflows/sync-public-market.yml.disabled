@@ -1,3 +1,4 @@
+# YanPlay: disabled (upstream site sync). Re-enable only after adapting to Li-owned repos.
 name: Sync public release draft and plugin market
 run-name: Sync public site (${{ inputs.tag || 'latest' }}) by @${{ github.actor }}
 
@@ -40,7 +41,7 @@ jobs:
     environment: release
     env:
       SRC_GH_TOKEN: ${{ github.token }}
-      PUBLIC_SITE_REPOSITORY: ingriddaleusag-dotcom/Koreplay-site
+      PUBLIC_SITE_REPOSITORY: yanwuchenxi/YanPlay-market
       PUBLIC_SITE_TOKEN: ${{ secrets.PUBLIC_SITE_TOKEN }}
       ANDROID_BUILD_TOOLS: '36.0.0'
     steps:
@@ -69,7 +70,7 @@ jobs:
           缺少 Secret: PUBLIC_SITE_TOKEN。
           请在 Koreplay 仓库 Settings -> Secrets and variables -> Actions 中新增 PUBLIC_SITE_TOKEN：
           - 类型：Fine-grained personal access token
-          - Repository access：仅选择 ingriddaleusag-dotcom/Koreplay-site
+          - Repository access：仅选择 yanwuchenxi/YanPlay-market
           - Permissions：仅勾选 Contents: Read and write
           EOF
             exit 1

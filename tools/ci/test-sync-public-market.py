@@ -48,13 +48,13 @@ class SyncPublicMarketTest(unittest.TestCase):
                 {"id": "ui", "abi": "armeabi-v7a", "version": "1.0.15"},
             ],
             "files": [
-                "Koreplay-mobile-universal-v1.0.12.apk",
+                "YanPlay-mobile-universal-v1.0.12.apk",
                 "plugins/ui/arm64-v8a/ui-arm64-v8a-v1.0.15.koreplugin",
                 "plugins/ui/armeabi-v7a/ui-armeabi-v7a-v1.0.15.koreplugin",
             ],
         }
         inv = MOD.expected_release_inventory(plan)
-        self.assertEqual(inv["Koreplay-mobile-universal-v1.0.12.apk"], ("host", "1.0.12", "all"))
+        self.assertEqual(inv["YanPlay-mobile-universal-v1.0.12.apk"], ("host", "1.0.12", "all"))
         self.assertEqual(inv["ui-arm64-v8a-v1.0.15.koreplugin"], ("ui", "1.0.15", "arm64-v8a"))
         self.assertEqual(len(inv), 3)
 
@@ -67,7 +67,7 @@ class SyncPublicMarketTest(unittest.TestCase):
             "releaseVersion": "1.0.12",
             "changedHostContent": False,
             "changedPlugins": [{"id": "ui", "abi": "arm64-v8a", "version": "1.0.15"}],
-            "files": ["Koreplay-mobile-universal-v1.0.12.apk"],
+            "files": ["YanPlay-mobile-universal-v1.0.12.apk"],
         }
         with self.assertRaises(ValueError):
             MOD.expected_release_inventory(plan)
@@ -75,7 +75,7 @@ class SyncPublicMarketTest(unittest.TestCase):
     def test_missing_draft_files_resume_and_conflict_detection(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            a = root / "Koreplay-mobile-universal-v1.0.12.apk"
+            a = root / "YanPlay-mobile-universal-v1.0.12.apk"
             b = root / "SHA256SUMS"
             a.write_bytes(b"fake-apk")
             b.write_bytes(b"fake-sums")
@@ -114,7 +114,7 @@ class SyncPublicMarketTest(unittest.TestCase):
             [
                 "market/catalog.json",
                 "market/SHA256SUMS",
-                "market/packages/host/1.0.12/all/Koreplay-mobile-universal-v1.0.12.apk",
+                "market/packages/host/1.0.12/all/YanPlay-mobile-universal-v1.0.12.apk",
                 "market/packages/ui/1.0.15/arm64-v8a/ui-arm64-v8a-v1.0.15.koreplugin",
             ],
             [],
@@ -126,7 +126,7 @@ class SyncPublicMarketTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             MOD.validate_staged_market_changes(
                 ["market/catalog.json"],
-                ["market/packages/host/1.0.11/all/Koreplay-mobile-universal-v1.0.11.apk"],
+                ["market/packages/host/1.0.11/all/YanPlay-mobile-universal-v1.0.11.apk"],
                 [],
                 plan,
             )

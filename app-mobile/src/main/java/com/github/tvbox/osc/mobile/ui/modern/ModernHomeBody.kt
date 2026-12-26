@@ -2,6 +2,9 @@ package com.github.tvbox.osc.mobile.ui.modern
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.HomeUiState
@@ -30,8 +35,9 @@ import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.home.HomeItemList
 import com.github.tvbox.osc.mobile.ui.home.swipeToSwitchCategory
+import dev.chrisbanes.haze.hazeSource
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun ModernHomeBody(
     state: HomeUiState,
@@ -49,41 +55,31 @@ internal fun ModernHomeBody(
     onItemLongPress: (VodItem) -> Unit,
     onScroll: (Boolean, Int) -> Unit,
 ) {
-    // 列表离开顶部后，分类栏底下浮出发丝线和内容分层
-    val divider by animateFloatAsState(if (scrolled) 1f else 0f, label = "barDivider")
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 52.dp
+    var filterHeight by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0.dp) }
 
-    Column(modifier) {
-        ModernCategoryBar(
-            classes = state.classes,
-            selectedTypeId = state.selectedTypeId,
-            displayStyle = state.displayStyle,
-            showFilters = state.showFilters,
-            hasFilters = state.filters.isNotEmpty(),
-            canGoBack = state.canGoBack,
-            onSelect = onSelectCategory,
-            onBack = onFolderBack,
-            onCycleStyle = onCycleStyle,
-            onToggleFilters = onToggleFilters,
-            onOpenPicker = onOpenCategories,
-        )
-        if (state.showFilters && state.filters.isNotEmpty()) {
-            ModernFilterBar(groups = state.filters, selected = state.selectedFilters, onSelect = onSelectFilter)
-        }
-        Box(Modifier.graphicsLayer { alpha = divider }) { Hairline() }
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            // 指示器至少转一会儿，结束后列表按行淡入：数据没变也看得出刷新过
+    // 分类行+筛选行 sticky 悬浮：列表全屏从其下滚过，首行用 contentPadding 让位
+    Box(modifier) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.github.tvbox.osc.mobile.ui.home.LocalHomeListTopPadding provides
+                (topInset + 46.dp + filterHeight + 8.dp),
+        ) {
             val refreshFeedback = com.github.tvbox.osc.mobile.ui.home.rememberRefreshFeedback(state.refreshing)
+            val homeHaze = com.github.tvbox.osc.mobile.ui.theme.glass.LocalHazeState.current
             PullToRefreshBox(
                 isRefreshing = state.refreshing || refreshFeedback.holding,
                 onRefresh = onRefresh,
                 modifier = Modifier
                     .fillMaxSize()
-                    .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory),
+                    // 列表层 z=0 源：顶栏/分类胶囊是内容层 z=1 源的后代，Behind 只选更低 z，
+                    // 没有这层胶囊采不到任何像素（只有 tint，折射/磨砂全无）
+                    .then(if (homeHaze != null) Modifier.hazeSource(homeHaze, zIndex = 0f, key = com.github.tvbox.osc.mobile.ui.theme.glass.HazeHomeListKey) else Modifier)
+                    .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory, enabled = !state.canGoBack),
             ) {
                 androidx.compose.runtime.CompositionLocalProvider(com.github.tvbox.osc.mobile.ui.home.LocalRefreshPulse provides refreshFeedback.pulse) {
                 when {
                     state.listPhase == LoadPhase.Loading -> HomeSkeleton(Modifier.fillMaxSize(), withCategories = false)
-
                     state.listPhase == LoadPhase.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         ModernEmpty(
                             icon = ModernIcons.Refresh,
@@ -92,7 +88,6 @@ internal fun ModernHomeBody(
                             actions = { ModernButton("重试", onClick = onRefresh, height = 40.dp) },
                         )
                     }
-
                     state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         ModernEmpty(
                             icon = ModernIcons.Tv,
@@ -101,7 +96,6 @@ internal fun ModernHomeBody(
                             actions = { ModernButton("刷新", onClick = onRefresh, prominent = false, height = 38.dp) },
                         )
                     }
-
                     else -> HomeItemList(
                         state = state,
                         onLoadMore = onLoadMore,
@@ -113,9 +107,30 @@ internal fun ModernHomeBody(
                 }
             }
         }
+        Column(Modifier.fillMaxWidth().padding(top = topInset)) {
+            ModernCategoryBar(
+                classes = state.classes,
+                selectedTypeId = state.selectedTypeId,
+                displayStyle = state.displayStyle,
+                showFilters = state.showFilters,
+                hasFilters = state.filters.isNotEmpty(),
+                canGoBack = state.canGoBack,
+                onSelect = onSelectCategory,
+                onBack = onFolderBack,
+                onCycleStyle = onCycleStyle,
+                onToggleFilters = onToggleFilters,
+                onOpenPicker = onOpenCategories,
+            )
+            if (state.showFilters && state.filters.isNotEmpty()) {
+                Box(Modifier.onSizeChanged { filterHeight = with(density) { it.height.toDp() } }) {
+                    ModernFilterBar(groups = state.filters, selected = state.selectedFilters, onSelect = onSelectFilter)
+                }
+            } else if (filterHeight != 0.dp) {
+                filterHeight = 0.dp
+            }
+        }
     }
 }
-
 /** 骨架屏：分类胶囊 + 三行海报占位，共用一束流光 */
 @Composable
 internal fun HomeSkeleton(modifier: Modifier, withCategories: Boolean) {
@@ -142,7 +157,7 @@ internal fun HomeSkeleton(modifier: Modifier, withCategories: Boolean) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 repeat(columns) {
                     Column(Modifier.weight(1f)) {
-                        SkeletonBox(Modifier.fillMaxWidth().aspectRatio(0.75f), brush, RoundedCornerShape(12.dp))
+                        SkeletonBox(Modifier.fillMaxWidth().aspectRatio(2f / 3f), brush, RoundedCornerShape(12.dp))
                         Spacer(Modifier.height(8.dp))
                         SkeletonBox(Modifier.fillMaxWidth(0.8f).height(12.dp), brush, RoundedCornerShape(4.dp))
                     }

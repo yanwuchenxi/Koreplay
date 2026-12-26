@@ -20,7 +20,14 @@ object NextEpisodePrecacheBridge {
 
     fun isMedia3Available(): Boolean = CapabilityBootstrap.hasCapability("media3")
 
-    fun isEngineEligible(engine: Int): Boolean = engine != 1 && isMedia3Available()
+    fun isMpvAvailable(): Boolean = CapabilityBootstrap.hasCapability("mpv")
+
+    /** EXO 走 Media3 缓存池；MPV 走宿主 HLS 分片预下载（MpvHlsPrecache）。 */
+    fun isEngineEligible(engine: Int): Boolean =
+        (engine == 2 && isMedia3Available()) || (engine == 3 && isMpvAvailable())
+
+    private fun currentEngine(): Int =
+        com.orhanobut.hawk.Hawk.get<Int>(com.github.tvbox.osc.util.HawkConfig.PLAY_TYPE, 2)
 
     /** 检查当前网络策略（默认仅 Wi-Fi）与剩余可用存储空间是否允许启动 L2 预缓存。 */
     fun canStartPrecacheNow(context: Context, engine: Int): Boolean {
@@ -45,6 +52,15 @@ object NextEpisodePrecacheBridge {
         onCompleted: (String, Long) -> Unit,
         onFailed: (String, String) -> Unit,
     ) {
+        if (currentEngine() == 3) {
+            if (!isMpvAvailable()) {
+                onFailed(episodeKey, "mpv_unavailable")
+                return
+            }
+            MpvHlsPrecache.start(context, episodeKey, url, headers, maxBytes,
+                onProgress, onCompleted, onFailed)
+            return
+        }
         if (!isMedia3Available()) {
             onFailed(episodeKey, "media3_unavailable")
             return
@@ -65,12 +81,15 @@ object NextEpisodePrecacheBridge {
     }
 
     fun stopPrecache(context: Context) {
+        MpvHlsPrecache.stop()
         if (!isMedia3Available()) return
         runCatching { NextEpisodeMediaCache.get(context).stopPrecache() }
     }
 
     fun evict(context: Context, episodeKey: String?) {
-        if (episodeKey.isNullOrBlank() || !isMedia3Available()) return
+        if (episodeKey.isNullOrBlank()) return
+        MpvHlsPrecache.evict(context, episodeKey)
+        if (!isMedia3Available()) return
         runCatching { NextEpisodeMediaCache.get(context).evict(episodeKey) }
     }
 
@@ -80,12 +99,17 @@ object NextEpisodePrecacheBridge {
     }
 
     fun cachedBytesFor(context: Context, episodeKey: String?): Long {
-        if (episodeKey.isNullOrBlank() || !isMedia3Available()) return 0L
+        if (episodeKey.isNullOrBlank()) return 0L
+        val mpv = MpvHlsPrecache.cachedBytes(context, episodeKey)
+        if (mpv > 0) return mpv
+        if (!isMedia3Available()) return 0L
         return runCatching { NextEpisodeMediaCache.get(context).cachedBytesFor(episodeKey) }.getOrDefault(0L)
     }
 
     fun hasCachedData(context: Context, episodeKey: String?): Boolean {
-        if (episodeKey.isNullOrBlank() || !isMedia3Available()) return false
+        if (episodeKey.isNullOrBlank()) return false
+        if (MpvHlsPrecache.localPlaylist(context, episodeKey) != null) return true
+        if (!isMedia3Available()) return false
         return runCatching { NextEpisodeMediaCache.get(context).hasCachedData(episodeKey) }.getOrDefault(false)
     }
 

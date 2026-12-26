@@ -48,6 +48,8 @@ android {
                 install "cachetools"
                 install 'pycryptodome'
                 install 'beautifulsoup4'
+                // 155 源包 5 个源用 cryptography；Chaquopy 索引有 cp310 双架构 wheel（42.0.8）
+                install 'cryptography==42.0.8'
             }
         }
     }

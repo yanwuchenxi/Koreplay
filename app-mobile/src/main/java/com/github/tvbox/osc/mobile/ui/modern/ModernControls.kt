@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.lightGlass
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -162,7 +164,7 @@ fun ModernIconButton(
             .then(
                 when {
                     background != null -> Modifier.background(background)
-                    filled -> Modifier.background(palette.fill)
+                    filled -> Modifier.lightGlass(RoundedCornerShape(999.dp), palette.fill, tintAlpha = 0.42f)
                     else -> Modifier
                 },
             ),
@@ -194,8 +196,7 @@ fun ModernButton(
         modifier
             .height(height)
             .modernClick(onClick = onClick)
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (prominent) tintColor else palette.fill)
+            .then(if (prominent) Modifier.clip(RoundedCornerShape(999.dp)).background(tintColor) else Modifier.lightGlass(RoundedCornerShape(999.dp), palette.fill, tintAlpha = 0.42f))
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
@@ -284,8 +285,7 @@ fun ModernSegmented(
         modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.fill)
+            .lightGlass(RoundedCornerShape(10.dp), palette.fill, tintAlpha = 0.38f)
             .padding(2.dp),
     ) {
         val segment = maxWidth / count

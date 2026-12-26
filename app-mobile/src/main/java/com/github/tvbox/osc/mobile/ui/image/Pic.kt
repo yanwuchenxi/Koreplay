@@ -37,11 +37,87 @@ private fun autoReferer(url: String): String? {
     }
 }
 
-/** 解析 TVBox 图片地址，规则同 core 的 ImgUtil.getUrl */
+private val HEADER_SUFFIX = Regex("""@(Headers|Referer|User-Agent|Cookie)=""")
+private val IMAGE_EXT = Regex("""\.(jpe?g|png|webp|avif|gif|bmp|svg)(\?.*)?$""", RegexOption.IGNORE_CASE)
+
+/** 百分号编码空格/中文/非法字符，保留已有 %XX 与 [allow] 里的结构字符 */
+private fun encodeChars(s: String, allow: String): String {
+    val sb = StringBuilder(s.length)
+    for (b in s.toByteArray(Charsets.UTF_8)) {
+        val c = b.toInt() and 0xFF
+        val ch = c.toChar()
+        if (c in 0x21..0x7E && (ch.isLetterOrDigit() || ch in allow)) sb.append(ch)
+        else sb.append('%').append("%02X".format(c))
+    }
+    return sb.toString()
+}
+
+/**
+ * vod_pic 形态归一化（py/js/jar/node/db 与文件夹条目共用这一入口）：
+ * //协议相对、https:/单斜杠、\/ 转义、proxy:// 本地代理、写死 9978 端口、
+ * clan:// 本地路径、裸本地绝对/相对路径、裸 base64、中文/空格未编码地址。
+ * 相对路径无站点基准可解析，按本地存储根目录下的图片文件处理。
+ */
+internal fun normalizePicUrl(raw: String, localPort: Int): String {
+    var s = raw.trim().replace("\\/", "/")
+    if (s.length >= 2 && s.first() == s.last() && (s.first() == '"' || s.first() == '\'')) {
+        s = s.substring(1, s.length - 1).trim()
+    }
+    if (s.isEmpty() || s.equals("null", true) || s.equals("none", true)) return ""
+    if (s.startsWith("data:", ignoreCase = true)) return s
+    // 裸 base64 图片（按文件头识别）
+    if (s.length > 100 && !s.contains("://") && s.none { it.isWhitespace() }) {
+        val mime = when {
+            s.startsWith("/9j/") -> "image/jpeg"
+            s.startsWith("iVBOR") -> "image/png"
+            s.startsWith("R0lG") -> "image/gif"
+            s.startsWith("UklGR") -> "image/webp"
+            else -> null
+        }
+        if (mime != null) return "data:$mime;base64,$s"
+    }
+    if (s.startsWith("//")) s = "https:$s"
+    s = s.replace(Regex("""^(https?):/(?![/])""", RegexOption.IGNORE_CASE), "$1://")
+    if (s.startsWith("proxy://", ignoreCase = true)) {
+        s = "http://127.0.0.1:$localPort/proxy?" + s.substring("proxy://".length)
+    }
+    // 源写死 9978（js/jar 不走 PythonSpider 的替换）：换实际端口
+    if (localPort != 9978) {
+        s = s.replace("127.0.0.1:9978", "127.0.0.1:$localPort")
+            .replace("localhost:9978", "localhost:$localPort")
+    }
+    val lower = s.lowercase()
+    return when {
+        lower.startsWith("http://") || lower.startsWith("https://") ->
+            encodeChars(s, ":/?#[]@!$&'()*+,;=%~._-")
+        lower.startsWith("clan://localhost/") ->
+            "file://" + encodeChars("/storage/emulated/0/" + decodePath(s.substring("clan://localhost/".length)), "/~._-!$&'()*+,;=:")
+        lower.startsWith("file://") ->
+            "file://" + encodeChars(decodePath(s.substring("file://".length)), "/~._-!$&'()*+,;=:")
+        s.startsWith("/") ->
+            "file://" + encodeChars(decodePath(s), "/~._-!$&'()*+,;=:")
+        // 相对图片路径（covers/x.jpg、./x.png）：按本地存储根解析
+        IMAGE_EXT.containsMatchIn(s) && !s.contains("://") ->
+            "file://" + encodeChars("/storage/emulated/0/" + decodePath(s.removePrefix("./")), "/~._-!$&'()*+,;=:")
+        else -> s
+    }
+}
+
+private fun decodePath(s: String): String =
+    runCatching { java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
+
+/** 解析 TVBox 图片地址，规则同 core 的 ImgUtil.getUrl，并做形态归一化 */
 private fun parse(raw: String): Pair<String, NetworkHeaders?> {
-    if (raw.startsWith("data:")) return raw to null
-    val url = raw.substringBefore('@')
+    val trimmed = raw.trim()
+    if (trimmed.startsWith("data:", ignoreCase = true)) return trimmed to null
+    // 只在已知 headers 后缀处切分，地址本身含 @（路径/用户信息）不误切
+    val suffixAt = HEADER_SUFFIX.find(trimmed)?.range?.first ?: trimmed.length
+    val url = normalizePicUrl(
+        trimmed.substring(0, suffixAt),
+        runCatching { com.github.catvod.Proxy.getPort() }.getOrDefault(9978),
+    )
     if (url.isEmpty()) return "" to null
+    val raw = trimmed
 
     val builder = NetworkHeaders.Builder()
     var hasHeader = false
@@ -68,8 +144,8 @@ private fun parse(raw: String): Pair<String, NetworkHeaders?> {
     valueOf("User-Agent")?.let { builder.set("User-Agent", it); hasHeader = true }
     valueOf("Referer")?.let { builder.set("Referer", it); hasHeader = true; hasReferer = true }
 
-    // 地址没带 Referer 时按域名补一个，防盗链的图才拉得到
-    if (!hasReferer) {
+    // 地址没带 Referer 时按域名补一个，防盗链的图才拉得到（本地文件不补）
+    if (!hasReferer && url.startsWith("http")) {
         autoReferer(url)?.let { builder.set("Referer", it); hasHeader = true }
     }
 

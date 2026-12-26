@@ -745,7 +745,7 @@ code {
   color: var(--ink-dark-2);
 }
 
-/* Stage Right: Real Screenshots & Interactive Trakt */
+/* Stage Right: Real Screenshots & Interactive Zhuiju */
 .exp-stage {
   display: flex;
   justify-content: center;
@@ -759,7 +759,7 @@ code {
   align-items: center;
 }
 .stage-phone-wrap[hidden],
-.stage-trakt-wrap[hidden] {
+.stage-zhuiju-wrap[hidden] {
   display: none;
 }
 
@@ -835,17 +835,17 @@ code {
   text-align: center;
 }
 
-/* Interactive Trakt Box (Minimal Carbon) */
-.stage-trakt-wrap {
+/* Interactive Zhuiju Box (Minimal Carbon) */
+.stage-zhuiju-wrap {
   width: 100%;
 }
-.trakt-box {
+.zhuiju-box {
   padding: 24px;
   border-radius: 24px;
   background: #111113;
   border: 1px solid var(--line-dark);
 }
-.trakt-head {
+.zhuiju-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -875,16 +875,16 @@ code {
   color: var(--carbon);
 }
 
-.trakt-status {
+.zhuiju-status {
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--ink-dark-2);
 }
 
-.trakt-view {
+.zhuiju-view {
   margin-top: 18px;
 }
-.trakt-view[hidden] {
+.zhuiju-view[hidden] {
   display: none;
 }
 
@@ -1041,23 +1041,23 @@ code {
   cursor: not-allowed;
 }
 
-.trakt-foot {
+.zhuiju-foot {
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--line-dark);
 }
-.trakt-links {
+.zhuiju-links {
   display: flex;
   gap: 18px;
   font-size: 13px;
 }
-.trakt-links a {
+.zhuiju-links a {
   color: #7ea0ff;
 }
-.trakt-links a:hover {
+.zhuiju-links a:hover {
   text-decoration: underline;
 }
-.trakt-foot p {
+.zhuiju-foot p {
   margin: 8px 0 0;
   font-size: 11.5px;
   color: var(--ink-dark-3);

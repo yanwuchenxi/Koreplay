@@ -633,7 +633,7 @@ private fun CinemaScaffold(
         val density = LocalDensity.current
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        BoxWithConstraints(Modifier.fillMaxSize().background(scheme.background)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor())) {
             val topInset = statusTop + TopBarHeight
             val portrait = maxHeight > maxWidth
             val m = remember(topInset, maxWidth, maxHeight, navBottom) {
@@ -722,9 +722,11 @@ private fun CinemaScaffold(
 @Composable
 private fun AmbientBackdrop(pic: String?, collapse: State<Float>, portrait: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    val bg = scheme.background
+    // 玻璃模式 background 透明（RGB 黑）：拿它压氛围底会把海报压成深色、深字看不见。
+    // 改用不透明画布色，明暗按文字色判（浅色主题=浅画布+深字）
+    val bg = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor()
     val accent = scheme.primary
-    val dark = bg.luminance() < 0.4f
+    val dark = scheme.onSurface.luminance() > 0.5f
     val blurOk = Build.VERSION.SDK_INT >= 31
     val drift = rememberInfiniteTransition(label = "ambientDrift")
     val t by drift.animateFloat(
@@ -758,34 +760,31 @@ private fun AmbientBackdrop(pic: String?, collapse: State<Float>, portrait: Bool
         Modifier.fillMaxSize().drawBehind {
             if (portrait) {
                 // 竖屏：海报那一截透出氛围色，往下到片名处压暗托字，再到海报墙变成实底
-                drawRect(bg.copy(alpha = if (dark) 0.32f else 0.24f))
+                // 不加大遮罩：只在海报墙区渐变回画布色托字，顶部海报原样透出
                 drawRect(
                     Brush.verticalGradient(
-                        0f to bg.copy(alpha = 0.30f),
-                        0.18f to Color.Transparent,
-                        0.40f to bg.copy(alpha = 0.40f),
-                        0.62f to bg.copy(alpha = 0.86f),
-                        0.80f to bg,
+                        0f to Color.Transparent,
+                        0.52f to Color.Transparent,
+                        0.72f to bg.copy(alpha = 0.55f),
+                        0.88f to bg,
                         1f to bg,
                     ),
                 )
             } else {
                 // 底色整体压一层 + 左侧加重托住片名 + 往下渐变成实底托住海报墙
-                drawRect(bg.copy(alpha = if (dark) 0.30f else 0.20f))
                 drawRect(
                     Brush.horizontalGradient(
-                        0f to bg.copy(alpha = if (dark) 0.70f else 0.74f),
-                        0.42f to bg.copy(alpha = if (dark) 0.30f else 0.34f),
+                        0f to bg.copy(alpha = 0.55f),
+                        0.42f to bg.copy(alpha = 0.18f),
                         0.70f to Color.Transparent,
                         1f to Color.Transparent,
                     ),
                 )
                 drawRect(
                     Brush.verticalGradient(
-                        0f to bg.copy(alpha = 0.25f),
-                        0.30f to Color.Transparent,
-                        0.62f to bg.copy(alpha = 0.55f),
-                        0.85f to bg.copy(alpha = 0.92f),
+                        0f to Color.Transparent,
+                        0.55f to Color.Transparent,
+                        0.82f to bg.copy(alpha = 0.70f),
                         1f to bg,
                     ),
                 )
@@ -799,7 +798,7 @@ private fun AmbientBackdrop(pic: String?, collapse: State<Float>, portrait: Bool
             )
             // 滚下去以后氛围底再暗一档，海报墙更清楚
             val c = collapse.value
-            if (c > 0f) drawRect(bg.copy(alpha = 0.45f * c))
+            if (c > 0f) drawRect(bg.copy(alpha = 0.25f * c))
         },
     )
 }
@@ -823,7 +822,7 @@ private fun BoxScope.CinemaTopBar(
     onClearAll: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bg = scheme.background
+    val bg = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor()
     val line = scheme.outlineVariant
     Box(
         Modifier
@@ -1792,7 +1791,8 @@ private fun PosterCard(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // 标题最长 3 行：网格行高自动撑开，海报 aspectRatio 按宽定高不被挤压
+        Text(title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = scheme.onBackground, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(2.dp))
         Text(meta, fontSize = 12.sp, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

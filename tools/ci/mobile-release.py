@@ -3,13 +3,20 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
 
 
-ABIS = ("arm64-v8a", "armeabi-v7a")
+# Dev rounds may package arm64 only (YANPLAY_ABIS=arm64-v8a); formal rounds
+# leave it unset and ship both ABIs. Baseline entries for ABIs outside this
+# set are preserved untouched so the market never loses its dual-ABI rows.
+ALL_ABIS = ("arm64-v8a", "armeabi-v7a")
+ABIS = tuple(abi.strip() for abi in os.environ.get("YANPLAY_ABIS", ",".join(ALL_ABIS)).split(",") if abi.strip())
+if not ABIS or not set(ABIS) <= set(ALL_ABIS):
+    raise ValueError(f"YANPLAY_ABIS must be a subset of {ALL_ABIS}, got {ABIS}")
 
 
 def load_tool(name):
@@ -21,7 +28,7 @@ def load_tool(name):
 
 
 def host_filename(version):
-    return f"Koreplay-mobile-universal-v{version}.apk"
+    return f"YanPlay-mobile-universal-v{version}.apk"
 
 
 def plugin_filename(identity, abi, version):
@@ -135,22 +142,41 @@ def with_new_extensions(current, plugins):
     return versions
 
 
-def calculate_plan(current, baseline, host_fp, plugins, apk_name, reused_plugins=(), required_plugins=()):
+def calculate_plan(current, baseline, host_fp, plugins, apk_name, reused_plugins=(), required_plugins=(),
+                   preplanned=None):
+    """Plan final versions from built content fingerprints.
+
+    With preplanned versions (the one-build path), the stage was already
+    built embedding them: predicted components keep their bump even when
+    their content turns out identical, and only a truly changed component
+    the prediction missed forces a rebuild with a further bump.
+    """
     current = with_new_extensions(current, plugins)
-    versions = json.loads(json.dumps(current))
+    if preplanned is not None:
+        preplanned = with_new_extensions(preplanned, plugins)
+    versions = json.loads(json.dumps(preplanned if preplanned is not None else current))
     changed_plugins = []
-    host_changed = baseline is None or baseline["hostFingerprint"] != host_fp
-    if host_changed and baseline is not None:
+    host_content_changed = baseline is None or baseline["hostFingerprint"] != host_fp
+    host_changed = host_content_changed or versions["hostVersion"] != current["hostVersion"]
+    if host_content_changed and baseline is not None \
+            and versions["hostVersion"] == current["hostVersion"]:
         versions["hostVersion"] = bump(current["hostVersion"])
     for key, candidate in plugins.items():
         old = baseline["plugins"].get(key) if baseline else None
-        if key not in reused_plugins and (key in required_plugins or old is None or old["fingerprint"] != candidate["fingerprint"]):
-            identity, abi = key.split("/")
-            if old is not None:
+        identity, abi = key.split("/")
+        predicted = component_versions(versions, identity)[abi] != component_versions(current, identity)[abi]
+        if key not in reused_plugins and (key in required_plugins or old is None
+                                          or old["fingerprint"] != candidate["fingerprint"]):
+            if old is not None and not predicted:
                 component_versions(versions, identity)[abi] = bump(component_versions(current, identity)[abi])
             changed_plugins.append(key)
+        elif predicted and key not in reused_plugins:
+            # Input changed but sealed content did not; the bump is already
+            # embedded, so publish the rebuilt package under the new version.
+            changed_plugins.append(key)
     if baseline:
-        builtin = lambda keys: {key for key in keys if key.split("/")[0] in current["plugins"]}
+        builtin = lambda keys: {key for key in keys
+                                if key.split("/")[0] in current["plugins"] and key.split("/")[1] in ABIS}
         if builtin(plugins) != builtin(baseline["plugins"]):
             raise ValueError("Plugin inventory changed; add/remove components through an explicit migration")
     return {
@@ -161,7 +187,7 @@ def calculate_plan(current, baseline, host_fp, plugins, apk_name, reused_plugins
         "changedPlugins": changed_plugins,
         "reusedPlugins": sorted(reused_plugins),
         "versions": versions,
-        "requiresRebuild": versions != current,
+        "requiresRebuild": versions != (preplanned if preplanned is not None else current),
         "initialized": baseline is None,
     }
 
@@ -214,6 +240,8 @@ def reuse_context(root, stage, published, baseline, current, protection, plugins
                         if baseline["plugins"].get(key, {}).get("fingerprint") == item["fingerprint"])
     verifier = load_tool("verify-protection")
     for path in load_tool("restore-release-baseline").supported_ui(root, dist, published):
+        if not any(f"-{abi}-" in path.name for abi in ABIS):
+            continue
         ui = verifier.verify_plugin_package(path, protection["signerSha256"])
         check_installed_ui(verifier, ui, protection, pinned=True)
     candidates = {key: verifier.verify_plugin_package(stage / item["path"], protection["signerSha256"])
@@ -221,7 +249,8 @@ def reuse_context(root, stage, published, baseline, current, protection, plugins
     old = {}
     # Compatibility on upgrade is separate from publishing a new UI. Test the
     # previous signed UI even if its replacement has new features or changelog data.
-    prior_ui = {key for key in (baseline or {}).get("plugins", {}) if key.startswith("ui/")}
+    prior_ui = {key for key in (baseline or {}).get("plugins", {})
+                if key.startswith("ui/") and key.split("/")[1] in ABIS}
     for key in sorted(eligible | prior_ui):
         identity, abi = key.split("/")
         version = component_versions(current, identity)[abi]
@@ -254,6 +283,65 @@ def reuse_context(root, stage, published, baseline, current, protection, plugins
             "ignoredBuildDrift": [key for key in reused if plugins[key]["fingerprint"] != baseline["plugins"][key]["fingerprint"]]}
 
 
+def component_ids(versions):
+    return sorted(set(versions["plugins"]) | set(versions.get("extensions", {})))
+
+
+def current_component_inputs(root, versions):
+    return load_tool("component-inputs").fingerprint_components(root, component_ids(versions))
+
+
+def preplan(args):
+    """Predict changed components from build-input fingerprints, before building.
+
+    Unknown baseline fingerprints predict nothing: the post-build content
+    plan then falls back to a second build exactly as before, and publish
+    records the fingerprints so the next round can predict.
+    """
+    root, dist = args.root.resolve(), args.dist.resolve()
+    seed = read_json(root / "tools/plugin-api/versions.json")
+    current_path = dist / "versions.json"
+    current = read_json(current_path) if current_path.exists() else seed
+    # New extensions in the seed start at 1.0.0 without a bump.
+    for identity, info in seed.get("extensions", {}).items():
+        current.setdefault("extensions", {}).setdefault(identity, info)
+    baseline_path = dist / "baseline/state.json"
+    baseline = read_json(baseline_path) if baseline_path.exists() else None
+    inputs = current_component_inputs(root, current)
+    versions = json.loads(json.dumps(current))
+    predicted = []
+    host_predicted = False
+    if baseline is not None:
+        known = baseline.get("componentInputs", {})
+        if known.get("host") not in (None, inputs["host"]) \
+                or baseline.get("hostAbis") not in (None, list(ABIS)):
+            host_predicted = True
+            versions["hostVersion"] = bump(current["hostVersion"])
+        for identity in component_ids(current):
+            for abi in ABIS:
+                key = f"{identity}/{abi}"
+                version_key = lambda value: tuple(map(int, value.split(".")))
+                lagging = any(version_key(component_versions(current, identity)[abi])
+                              < version_key(component_versions(current, identity)[other])
+                              for other in ALL_ABIS if other != abi)
+                if known.get(key) not in (None, inputs.get(key)) or lagging:
+                    component_versions(versions, identity)[abi] = \
+                        bump(component_versions(current, identity)[abi])
+                    predicted.append(key)
+        # UI code feeds the host fingerprint through plugin exports/imports,
+        # so a UI change practically always changes host content too.
+        if not host_predicted and any(key.startswith("ui/") for key in predicted):
+            host_predicted = True
+            versions["hostVersion"] = bump(current["hostVersion"])
+    data = {"versions": versions, "predictedHost": host_predicted,
+            "predictedPlugins": predicted, "componentInputs": inputs,
+            "hostAbis": list(ABIS)}
+    write_json(root / "build/mobile-release-preplan.json", data)
+    write_json(root / "build/mobile-release-versions.json", versions)
+    print(json.dumps({"predictedHost": host_predicted, "predictedPlugins": predicted,
+                      "versions": versions}, ensure_ascii=False))
+
+
 def plan(args):
     root = args.root.resolve()
     dist = args.dist.resolve()
@@ -265,8 +353,43 @@ def plan(args):
     baseline = read_json(baseline_path) if baseline_path.exists() else None
     apk_name, protection, host_fp, plugins = fingerprints(stage)
     context = reuse_context(root, stage, args.published.resolve(), baseline, current, protection, plugins, dist) if args.published else {}
+    preplanned = None
+    if getattr(args, "preplanned", None):
+        preplan_data = read_json(args.preplanned.resolve())
+        if "versions" not in preplan_data:
+            # Fallback rebuild: the file is the plain versions embedded in
+            # the second build; predicted = every version already bumped.
+            embedded = with_new_extensions(preplan_data, plugins)
+            current_ext = with_new_extensions(current, plugins)
+            predicted_keys = [key for key in plugins
+                              if component_versions(embedded, key.split("/")[0])[key.split("/")[1]]
+                              != component_versions(current_ext, key.split("/")[0])[key.split("/")[1]]]
+            preplan_data = {"versions": preplan_data, "predictedPlugins": predicted_keys,
+                            "predictedHost": embedded["hostVersion"] != current["hostVersion"],
+                            "componentInputs": current_component_inputs(root, current),
+                            "hostAbis": list(ABIS)}
+        preplanned = preplan_data["versions"]
+        # Predicted components publish their rebuilt package under the new
+        # version; they must not also be selected for reuse of the old one.
+        predicted = set(preplan_data.get("predictedPlugins", ()))
+        context["reusedPlugins"] = [key for key in context.get("reusedPlugins", ())
+                                    if key not in predicted]
+        context["requiredPluginUpdates"] = [key for key in context.get("requiredPluginUpdates", ())
+                                            if key not in predicted]
+        context["ignoredBuildDrift"] = [key for key in context.get("ignoredBuildDrift", ())
+                                        if key not in predicted]
+        context["componentInputs"] = preplan_data["componentInputs"]
+        context["hostAbis"] = preplan_data.get("hostAbis", list(ABIS))
+        context["predictedHost"] = preplan_data.get("predictedHost", False)
+        context["predictedPlugins"] = sorted(predicted)
+    else:
+        # Record input fingerprints even on the old two-build path, so the
+        # next round can predict instead of probing.
+        context["componentInputs"] = current_component_inputs(root, current)
+        context["hostAbis"] = list(ABIS)
     plan_data = calculate_plan(current, baseline, host_fp, plugins, apk_name,
-                               context.get("reusedPlugins", ()), context.get("requiredPluginUpdates", ()))
+                               context.get("reusedPlugins", ()), context.get("requiredPluginUpdates", ()),
+                               preplanned=preplanned)
     plan_data.update(context)
     write_json(root / "build/mobile-release-plan.json", plan_data)
     write_json(root / "build/mobile-release-versions.json", plan_data["versions"])
@@ -314,6 +437,9 @@ def publish(args):
             raise ValueError("Publishing this plan requires its verified published plugin inventory")
         current = read_json(dist / "versions.json")
         context = reuse_context(root, stage, args.published.resolve(), previous, current, protection, plugins, dist)
+        predicted = set(plan_data.get("predictedPlugins", ()))
+        for key in ("reusedPlugins", "requiredPluginUpdates", "ignoredBuildDrift"):
+            context[key] = [item for item in context.get(key, []) if item not in predicted]
         if any(context[key] != plan_data[key] for key in context):
             raise ValueError("Plugin inputs or reuse selection changed after planning")
     versions = plan_data["versions"]
@@ -352,7 +478,8 @@ def publish(args):
             hosts.append(old_apk)
             packages.extend(published / plugin_filename(*key.split("/"), entry["version"])
                             for key, entry in previous["plugins"].items())
-        packages.extend(load_tool("restore-release-baseline").supported_ui(root, dist, published))
+        packages.extend(path for path in load_tool("restore-release-baseline").supported_ui(root, dist, published)
+                        if any(f"-{abi}-" in path.name for abi in ABIS))
         market_report = market.make_report(hosts, packages)
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -364,7 +491,7 @@ def publish(args):
     if plan_data["hostChanged"]:
         target_apk = host_filename(versions["hostVersion"])
         shutil.copy2(stage / apk_name, release / target_apk)
-        for old_apk in baseline_dir.glob("Koreplay-mobile-universal-v*.apk"):
+        for old_apk in baseline_dir.glob("YanPlay-mobile-universal-v*.apk"):
             if old_apk.name != target_apk:
                 old_apk.unlink()
         shutil.copy2(stage / apk_name, baseline_dir / target_apk)
@@ -390,17 +517,34 @@ def publish(args):
         "hostFingerprintScheme": "host-content-v1",
         "hostFingerprint": host_fp,
         "hostVersion": versions["hostVersion"],
+        "hostAbis": plan_data.get("hostAbis", list(ABIS)),
         "plugins": {key: {"fingerprint": item["fingerprint"], "version": component_versions(versions, key.split("/")[0])[key.split("/")[1]]} for key, item in plugins.items()},
     }
     for key in plan_data.get("reusedPlugins", []):
         # Never replace a released fingerprint with bytes we did not publish.
         state["plugins"][key] = dict(previous["plugins"][key])
+    if previous:
+        # Arm64-only dev rounds keep the published armeabi-v7a baseline rows
+        # (fingerprint, version, source fingerprint) exactly as they were.
+        for key, entry in previous["plugins"].items():
+            if key.split("/")[1] not in ABIS:
+                state["plugins"][key] = dict(entry)
     if "sourceInputs" in plan_data:
         state["sourceCommit"] = plan_data["sourceCommit"]
         state["sourceFingerprintScheme"] = plan_data["sourceFingerprintScheme"]
         for key, fingerprint in plan_data["sourceInputs"].items():
-            if key in state["plugins"]:
+            # ABIs outside this round keep their old source fingerprint, or a
+            # later formal round would reuse their stale package as unchanged.
+            if key in state["plugins"] and key.split("/")[1] in ABIS:
                 state["plugins"][key]["sourceFingerprint"] = fingerprint
+    if "componentInputs" in plan_data:
+        # Next round predicts from these; ABIs outside this round keep their
+        # old fingerprint so their lag is still visible to the predictor.
+        merged = dict((previous or {}).get("componentInputs", {}))
+        for key, fingerprint in plan_data["componentInputs"].items():
+            if key == "host" or key.split("/")[1] in ABIS:
+                merged[key] = fingerprint
+        state["componentInputs"] = merged
     write_json(baseline_dir / "state.json", state)
     state_asset = release / "mobile-release-state.json"
     write_json(state_asset, {"versions": versions, "baseline": state})
@@ -436,7 +580,7 @@ def write_notes(args):
     metadata = read_json(release / "release.json")
     lines = [f"Mobile release `{args.tag}`.\n\n", "Changed installable packages:\n"]
     if metadata["changedHostContent"]:
-        lines.append(f"- Host APK: `Koreplay-mobile-universal-v{metadata['releaseVersion']}.apk`\n")
+        lines.append(f"- Host APK: `YanPlay-mobile-universal-v{metadata['releaseVersion']}.apk`\n")
     for plugin in metadata["changedPlugins"]:
         filename = plugin_filename(plugin["id"], plugin["abi"], plugin["version"])
         lines.append(f"- `{plugin['id']}` ({plugin['abi']}): `{filename}`\n")
@@ -569,7 +713,8 @@ def migrate_host_fingerprint(args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("plan", "publish", "restore-state", "initialize-state", "write-notes", "migrate-names", "migrate-fingerprints", "migrate-host-fingerprint"))
+    parser.add_argument("command", choices=("preplan", "plan", "publish", "restore-state", "initialize-state", "write-notes", "migrate-names", "migrate-fingerprints", "migrate-host-fingerprint"))
+    parser.add_argument("--preplanned", type=Path)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--dist", type=Path, default=Path("dist"))
     parser.add_argument("--stage", type=Path, default=Path("build/mobile-release-stage"))
@@ -580,7 +725,9 @@ def main():
     parser.add_argument("--published", type=Path)
     parser.add_argument("--apk", type=Path)
     arguments = parser.parse_args()
-    if arguments.command == "plan":
+    if arguments.command == "preplan":
+        preplan(arguments)
+    elif arguments.command == "plan":
         plan(arguments)
     elif arguments.command == "publish":
         publish(arguments)

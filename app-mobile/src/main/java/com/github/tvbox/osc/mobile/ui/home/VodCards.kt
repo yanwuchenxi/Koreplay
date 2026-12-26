@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.github.tvbox.osc.mobile.ui.theme.themedShape
+import com.github.tvbox.osc.mobile.ui.component.posterTitleNoBreak
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Movie
@@ -54,7 +55,7 @@ import com.github.tvbox.osc.mobile.ui.modern.ModernTextCard
 import com.github.tvbox.osc.mobile.ui.theme.isModernUi
 
 /** 海报比例，与 T4Style 的默认 ratio 一致 */
-const val POSTER_RATIO = 0.75f
+const val POSTER_RATIO = 2f / 3f
 
 /** 列表卡片里海报的固定宽高 */
 private val LIST_IMAGE_WIDTH = 88.dp
@@ -174,12 +175,15 @@ fun PosterCard(
             }
         }
         Spacer(Modifier.height(6.dp))
+        // 标题最长 3 行：网格行高按最高卡自动撑开，海报按宽定高（aspectRatio）不会被挤压
         Text(
-            text = item.name,
+            text = posterTitleNoBreak(item.name),
+            modifier = Modifier.fillMaxWidth(),
             fontSize = 13.sp,
+            lineHeight = 17.sp,
             fontWeight = FontWeight.Medium,
             color = scheme.onSurface,
-            maxLines = 1,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
     }

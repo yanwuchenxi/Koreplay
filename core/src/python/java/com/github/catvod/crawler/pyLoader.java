@@ -28,6 +28,15 @@ public class pyLoader implements IPyLoader {
     }
 
     @Override
+    public synchronized void invalidate(String key) {
+        // Python 依赖实例在 app.py 的全局表里，无法只摘当前站：整表失效，
+        // 下次进入任一 py 站都会重新下载/读取源文件、重新 import、重新 init。
+        spiders.clear();
+        if (pythonLoader != null) pythonLoader.invalidateSpiders();
+        recentPyKey = null;
+    }
+
+    @Override
     public void setConfig(String jsonStr) {
         if (jsonStr != null && !jsonStr.equals(lastConfig)) {
             LOG.i("echo-setConfig 初始化json ");

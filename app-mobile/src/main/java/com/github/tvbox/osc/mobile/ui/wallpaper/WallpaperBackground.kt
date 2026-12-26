@@ -46,7 +46,23 @@ fun WallpaperBackground(
     val scheme = MaterialTheme.colorScheme
 
     if (!state.isActive) {
-        Box(modifier.background(scheme.background), content = content)
+        // 页面根部必须不透明：玻璃模式 scheme.background 透明时自己铺环境渐变，
+        // 否则页面转场/覆盖层会透出底层页面（两层文字重叠）
+        Box(modifier) {
+            // 环境渐变注册为 z=-1 源：顶栏/分类胶囊（内容层 z=1 源的后代，Behind 只选更低 z）
+            // 在海报滚到其下方之前也能折射这层底，而不是采到透明
+            Box(
+                Modifier.matchParentSize().then(
+                    if (hazeState != null) Modifier.hazeSource(
+                        hazeState, zIndex = -1f,
+                        key = com.github.tvbox.osc.mobile.ui.theme.glass.HazeAmbientKey,
+                    ) else Modifier,
+                ),
+            ) {
+                com.github.tvbox.osc.mobile.ui.theme.glass.AmbientGlassBackground(Modifier.matchParentSize())
+            }
+            content()
+        }
         return
     }
 
@@ -59,7 +75,7 @@ fun WallpaperBackground(
 
     Box(modifier) {
         // 加载中/图片缺失时的底色兜底
-        Box(Modifier.matchParentSize().background(scheme.background))
+        Box(Modifier.matchParentSize().background(com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor()))
         Box(
             Modifier
                 .matchParentSize()

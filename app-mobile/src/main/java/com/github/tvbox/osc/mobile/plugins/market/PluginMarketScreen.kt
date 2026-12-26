@@ -61,7 +61,6 @@ internal fun PluginMarketScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val starState = rememberOpenSourceStarState()
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("全部") }
     var architecture by rememberSaveable { mutableStateOf("全部架构") }
@@ -90,7 +89,7 @@ internal fun PluginMarketScreen(
         }
     }
 
-    Surface(Modifier.fillMaxSize(), color = colors.background) {
+    Surface(Modifier.fillMaxSize(), color = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor()) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             val landscape = maxWidth > maxHeight && maxWidth >= 600.dp
             val listWidth = (maxWidth * 0.41f).coerceIn(280.dp, 400.dp)
@@ -139,11 +138,6 @@ internal fun PluginMarketScreen(
                     )
                 }
 
-                OpenSourceStarMarketBanner(
-                    state = starState,
-                    onStar = { openOpenSourceStarRepo(context) },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = if (landscape) 4.dp else 6.dp),
-                )
 
                 if (state.busy && !detailHandlesProgress) MarketTransfer(state, onCancel)
                 state.message?.let { message ->
@@ -683,7 +677,7 @@ internal fun marketCategory(entry: MarketEntry): String = when {
     entry.kind == "host" -> "本体"
     entry.id == "ui" -> "界面"
     entry.id in setOf("java", "python", "node", "quickjs") -> "运行环境"
-    entry.id in setOf("media3", "ijk") -> "播放引擎"
+    entry.id in setOf("media3", "ijk", "mpv") -> "播放引擎"
     else -> "扩展功能"
 }
 

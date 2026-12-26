@@ -1,7 +1,12 @@
 package com.github.tvbox.osc.mobile.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import com.github.tvbox.osc.mobile.ui.theme.glass.AmbientGlassBackground
+import com.github.tvbox.osc.mobile.ui.theme.glass.StatusBarScrim
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,19 +59,24 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
 
     KoreplayTheme(config) {
         var accepted by remember { mutableStateOf(Disclaimer.isAccepted()) }
-        if (accepted) {
-            MobileRoot()
-            if (activity != null && pluginManagerVisible) {
-                activity.PluginToolsContent()
+        Box(Modifier.fillMaxSize()) {
+            // 环境渐变铺满全屏（含状态栏下）：玻璃表面与状态栏沉浸都靠它
+            AmbientGlassBackground(Modifier.fillMaxSize())
+            StatusBarScrim() // 兼容桩 no-op：遮罩已移除，保留引用保旧 UI 二进制兼容
+            if (accepted) {
+                MobileRoot()
+                if (activity != null && pluginManagerVisible) {
+                    activity.PluginToolsContent()
+                }
+            } else {
+                DisclaimerGate(
+                    onAccept = {
+                        Disclaimer.accept()
+                        accepted = true
+                    },
+                    onDecline = onDecline,
+                )
             }
-        } else {
-            DisclaimerGate(
-                onAccept = {
-                    Disclaimer.accept()
-                    accepted = true
-                },
-                onDecline = onDecline,
-            )
         }
     }
 }

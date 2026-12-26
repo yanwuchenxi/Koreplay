@@ -57,6 +57,7 @@ import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.mobile.data.shortdrama.ShortDramaRepository
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
+import com.github.tvbox.osc.mobile.ui.theme.isLightTone
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
@@ -91,7 +92,7 @@ fun ShortDramaSourceAssignments(onBack: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
 
     // 浅色普通页明确声明深色图标；深色主题、壁纸文字模式使用各自对应的图标亮度
-    SystemBarIconClaim(lightIcons = if (wallpaper.isActive) wallpaper.useLightText else scheme.background.isDarkTone())
+    SystemBarIconClaim(lightIcons = if (wallpaper.isActive) wallpaper.useLightText else scheme.onSurface.isLightTone())
 
     val searchField: @Composable (Modifier) -> Unit = { m ->
         SettingsTextField(

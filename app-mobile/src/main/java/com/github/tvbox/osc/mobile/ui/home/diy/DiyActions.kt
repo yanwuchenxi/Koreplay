@@ -46,7 +46,7 @@ widget Poster = GestureDetector(
       Expanded(child: ClipRRect(borderRadius: [ { x: 10.0 } ], child: T4Image(url: args.item.pic))),
       Padding(
         padding: [ 2.0, 6.0, 2.0, 0.0 ],
-        child: Text(text: args.item.name, maxLines: 1, overflow: "ellipsis", style: { color: 0xFFEDEFF3, fontSize: 13.0, fontWeight: "w600" }),
+        child: Text(text: args.item.name, maxLines: 3, overflow: "ellipsis", style: { color: 0xFFEDEFF3, fontSize: 13.0, fontWeight: "w600" }),
       ),
     ],
   ),
@@ -64,7 +64,8 @@ widget root = Container(
     pinnedHeight: 54.0,
     sectionHeight: 0.0,
     crossAxisCount: data.home.gridColumns,
-    childAspectRatio: 0.56,
+    // 标题最长 3 行，格子加高（0.56→0.52）免得 Expanded 海报被标题挤扁
+    childAspectRatio: 0.50,
     hero: PeekCarousel(
       autoPlay: true,
       interval: 4500,

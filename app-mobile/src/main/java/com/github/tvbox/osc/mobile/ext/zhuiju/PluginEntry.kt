@@ -12,7 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Recommend
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.RateReview
@@ -45,14 +44,11 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.review.ui.DoubanReviewTab
 import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal
 import com.github.tvbox.osc.mobile.ext.zhuiju.settings.RecommendSettingScreen
 import com.github.tvbox.osc.mobile.ext.zhuiju.settings.RecommendStore
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuth
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuPages
 import com.github.tvbox.osc.mobile.ext.zhuiju.settings.ZhuijuSettingsScreen
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.follow.ZhuijuFollowTab
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.follow.ZhuijuTmdbPanel
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.week.ZhuijuWeekScreen
-import com.github.tvbox.osc.mobile.extension.DeepLinkHandler
 import com.github.tvbox.osc.mobile.extension.DetailTab
 import com.github.tvbox.osc.mobile.extension.DoubanDataSource
 import com.github.tvbox.osc.mobile.extension.ExtensionNavigator
@@ -71,15 +67,13 @@ import com.github.tvbox.osc.mobile.ui.settings.SettingsTint
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 追剧扩展：追更与剧评设置（Trakt 账号、剧评服务）、追剧推荐设置、推荐页、追更周历、详情页追更/剧评页签、TMDB 页追更/剧评面板。
- * 追更以 Trakt 账号为准（本机是离线缓存），没连 Trakt 时在本机照常使用；剧名海报剧照与兜底排期来自 TMDB。
+ * 追剧扩展：追更与剧评设置、追剧推荐设置、推荐页、追更周历、详情页追更/剧评页签、TMDB 页追更/剧评面板。
+ * 追更与观看进度保存在本机；剧名海报剧照与排期来自 TMDB。
  * 没装这个插件，界面插件里一个入口都没有。
  */
 class PluginEntry : MobileExtension {
     override fun register(registry: ExtensionRegistry) {
         ZhuijuFollowStore.cleanupLegacy()
-        TraktAuth.init()
-        TraktSync.init()
         registry.doubanDataSource(object : DoubanDataSource {
             override val userAgent: String get() = DoubanLocal.USER_AGENT
             override suspend fun search(keyword: String, year: String?, isMovie: Boolean?, limit: Int) =
@@ -89,10 +83,7 @@ class PluginEntry : MobileExtension {
         })
 
         registry.page(ExtensionPage(ZhuijuPages.SETTINGS) { onBack -> ZhuijuSettingsScreen(onBack = onBack) })
-        // 外部浏览器授权跳回：koreplay://trakt/callback?code=…&state=…
-        registry.deepLink(DeepLinkHandler("trakt") { uri -> TraktAuth.handleCallback(uri) })
         registry.onAppStart {
-            TraktSync.requestSync()
             ZhuijuMeta.requestRefresh()
         }
 
@@ -116,7 +107,8 @@ class PluginEntry : MobileExtension {
                 iconColor = SettingsTint.Red,
                 order = -20,
                 value = {
-                    if (TraktAuth.isConnected) TraktAuth.user?.username?.takeIf { it.isNotBlank() } ?: "已连接 Trakt" else "未连接 Trakt"
+                    val count = ZhuijuFollowStore.all().size
+                    if (count > 0) "本机 $count 部" else "保存在本机"
                 },
                 onClick = { it.openPage(ZhuijuPages.SETTINGS) },
             ),
@@ -148,13 +140,12 @@ class PluginEntry : MobileExtension {
                 icon = Icons.Outlined.CalendarMonth,
                 activeIcon = Icons.Rounded.CalendarMonth,
                 order = 20,
-                // 连了 Trakt，或者本机已有追更，就显示周历
-                visible = { TraktAuth.isConnected || ZhuijuFollowStore.all().isNotEmpty() },
+                // 本机已有追更就显示周历
+                visible = { ZhuijuFollowStore.all().isNotEmpty() },
             ) { bottom ->
                 val navigator = LocalExtensionNavigator.current
                 ZhuijuWeekScreen(
                     onResume = { resume(navigator, it) },
-                    onOpenTrakt = { navigator.openPage(ZhuijuPages.TRAKT) },
                     onOpenSearch = navigator::openSearch,
                     onOpenTmdb = { follow -> follow.tmdbInt?.let { navigator.openTmdbDetail(it, follow.isMovie) } ?: navigator.openSearch(follow.title) },
                     contentPadding = PaddingValues(bottom = bottom),
@@ -227,7 +218,7 @@ class PluginEntry : MobileExtension {
 
 /**
  * 播放 → 追更：已追更的剧把播放位置写进追更条目（周历里能接着看），
- * 对得上季/集号时看到 85% 自动标记看过（同步到 Trakt），对不上就不报（见 [EpisodeMapper]）。
+ * 对得上季/集号时看到 85% 自动标记看过，对不上就不标记（见 [EpisodeMapper]）。
  */
 private class PlaybackSync : PlaybackListener {
     private val lastRecord = AtomicLong(0)

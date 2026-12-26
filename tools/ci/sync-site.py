@@ -44,8 +44,8 @@ def sync(public_repo, site_root, tag, remote_url=None, compatibility_report=None
     if (site_root / "README.md").is_file():
         files += ("README.md",)
     directories = ("assets",)
-    # Keep the public integration and privacy pages alongside the OAuth callback.
-    optional_directories = tuple(name for name in ("trakt", "privacy") if (site_root / name).is_dir())
+    # Keep the public privacy page.
+    optional_directories = tuple(name for name in ("privacy",) if (site_root / name).is_dir())
     missing = [name for name in files + directories if not (site_root / name).exists()]
     if missing:
         raise ValueError(f"Generated website files are missing: {', '.join(missing)}")

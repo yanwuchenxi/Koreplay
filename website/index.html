@@ -47,7 +47,6 @@
       <a href="#download">下载与校验</a>
       <a href="#opensource">开源与反馈</a>
       <a href="https://github.com/ingriddaleusag-dotcom/Koreplay" target="_blank" rel="noreferrer">Android 源码仓库</a>
-      <a href="./trakt/">Trakt 接入说明</a>
       <a href="./privacy/">隐私政策</a>
     </div>
   </header>
@@ -220,11 +219,11 @@
               </span>
             </button>
 
-            <button class="exp-tab" type="button" role="tab" aria-selected="false" data-exp="trakt" id="trakt-tab-btn">
+            <button class="exp-tab" type="button" role="tab" aria-selected="false" data-exp="zhuiju" id="zhuiju-tab-btn">
               <span class="exp-num">04</span>
               <span class="exp-body">
-                <strong>追更周历与 Trakt</strong>
-                <small>按本机时区查看排期，匹配剧集播放至 85% 自动标记已看，支持离线队列同步。</small>
+                <strong>追更周历</strong>
+                <small>按本机时区查看排期，匹配剧集播放至 85% 自动标记已看，追更保存在本机。</small>
               </span>
             </button>
           </div>
@@ -242,23 +241,23 @@
               <p class="stage-caption" id="exp-caption">真实运行截图 · 可在屏幕内上下滚动浏览</p>
             </div>
 
-            <!-- Interactive Trakt Panel (Cleanly Isolated) -->
-            <div class="stage-trakt-wrap" id="trakt" hidden>
-              <div class="trakt-box">
-                <div class="trakt-head">
+            <!-- Interactive Zhuiju Panel -->
+            <div class="stage-zhuiju-wrap" id="zhuiju" hidden>
+              <div class="zhuiju-box">
+                <div class="zhuiju-head">
                   <div class="seg-dark" role="tablist" aria-label="切换追更视图">
-                    <button class="seg-dark-btn is-active" type="button" role="tab" aria-selected="true" data-trakt-view="week">追更周历</button>
-                    <button class="seg-dark-btn" type="button" role="tab" aria-selected="false" data-trakt-view="card">追更卡</button>
+                    <button class="seg-dark-btn is-active" type="button" role="tab" aria-selected="true" data-zhuiju-view="week">追更周历</button>
+                    <button class="seg-dark-btn" type="button" role="tab" aria-selected="false" data-zhuiju-view="card">追更卡</button>
                   </div>
-                  <span class="trakt-status" id="trakt-status">已同步（本地演示）</span>
+                  <span class="zhuiju-status" id="zhuiju-status">保存在本机（本地演示）</span>
                 </div>
 
-                <div class="trakt-view" id="trakt-view-week">
+                <div class="zhuiju-view" id="zhuiju-view-week">
                   <div class="tk-days" id="tk-days" role="tablist" aria-label="选择日期"></div>
                   <div class="tk-list" id="tk-list"></div>
                 </div>
 
-                <div class="trakt-view" id="trakt-view-card" hidden>
+                <div class="zhuiju-view" id="zhuiju-view-card" hidden>
                   <div class="tk-card-top">
                     <div>
                       <strong>示例连载剧集 · 第 2 季</strong>
@@ -270,12 +269,10 @@
                   <div class="tk-eps" id="tk-eps"></div>
                 </div>
 
-                <div class="trakt-foot">
-                  <div class="trakt-links">
-                    <a href="./trakt/">Trakt 接入说明</a>
+                <div class="zhuiju-foot">
+                  <div class="zhuiju-links">
                     <a href="./privacy/">隐私政策</a>
                   </div>
-                  <p>Koreplay uses Trakt but is not endorsed or certified by Trakt.</p>
                 </div>
               </div>
             </div>
@@ -494,7 +491,6 @@
           <a href="https://github.com/ingriddaleusag-dotcom/Koreplay-site/releases" target="_blank" rel="noreferrer">桌面端下载</a>
           <a href="https://github.com/ingriddaleusag-dotcom/Koreplay" target="_blank" rel="noreferrer">Android 源码</a>
           <a href="https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk" target="_blank" rel="noreferrer">插件 SDK</a>
-          <a href="./trakt/">Trakt 接入说明</a>
           <a href="./privacy/">隐私政策</a>
           <a href="https://github.com/ingriddaleusag-dotcom/Koreplay/issues" target="_blank" rel="noreferrer">Android 反馈</a>
           <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noreferrer">AGPL-3.0</a>
@@ -503,7 +499,7 @@
 
       <div class="footer-legal">
         <p>Koreplay 仅提供客户端软件与播放功能，不提供、托管或分发任何影视内容或接口，请仅接入你有权访问的服务。</p>
-        <p>© 2026 Koreplay · Koreplay uses Trakt but is not endorsed or certified by Trakt. · This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+        <p>© 2026 Koreplay · This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
       </div>
     </div>
   </footer>

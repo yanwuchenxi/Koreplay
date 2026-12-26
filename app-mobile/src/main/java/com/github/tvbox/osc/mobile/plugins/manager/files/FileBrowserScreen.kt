@@ -123,7 +123,7 @@ internal fun FileBrowserScreen(
         }
     }
 
-    Surface(Modifier.fillMaxSize(), color = colors.background) {
+    Surface(Modifier.fillMaxSize(), color = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor()) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             val split = maxWidth > maxHeight && maxWidth >= 560.dp
             val sideWidth = (maxWidth * 0.32f).coerceIn(260.dp, 340.dp)

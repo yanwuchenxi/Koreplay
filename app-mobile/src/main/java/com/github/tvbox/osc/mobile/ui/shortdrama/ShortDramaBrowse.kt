@@ -336,7 +336,7 @@ private fun DramaPosterCard(item: DramaItem, palette: DramaPalette, ratio: Float
         Spacer(Modifier.height(7.dp))
         Text(stripDramaHtml(item.name), fontSize = when { width >= 1200 -> 15.sp; large -> 14.sp; else -> 13.5.sp },
             lineHeight = if (large) 19.sp else 18.sp, fontWeight = FontWeight.Medium, color = palette.text,
-            maxLines = if (oval) 1 else 2, minLines = if (oval) 1 else 2, overflow = TextOverflow.Ellipsis,
+            maxLines = if (oval) 1 else 3, minLines = if (oval) 1 else 2, overflow = TextOverflow.Ellipsis,
             textAlign = if (oval) TextAlign.Center else TextAlign.Start, modifier = Modifier.padding(horizontal = 1.dp))
         if (oval && remarks.isNotEmpty()) Text(remarks, fontSize = 11.5.sp, lineHeight = 14.sp, color = palette.tertiary,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)

@@ -1,5 +1,8 @@
 package com.github.tvbox.osc.mobile.plugins
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.lightGlass
+import androidx.compose.ui.graphics.Color as UiColor
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -51,7 +54,7 @@ import com.github.tvbox.osc.mobile.ui.theme.themedShape
 
 @Composable
 @ReadOnlyComposable
-internal fun pluginUiDark(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.4f
+internal fun pluginUiDark(): Boolean = MaterialTheme.colorScheme.onSurface.luminance() > 0.5f
 
 /** 弹窗与悬浮提醒卡片兜底实底色：即使调用方处于壁纸透明主题下，仍保持完全不透明可读。 */
 @Composable
@@ -65,7 +68,7 @@ internal fun opaquePluginSurface(): Color {
 internal fun pluginAccent(id: String, kind: String = "plugin"): Color = when {
     kind == "host" || id == "host" -> Color(0xFF3B82F6)
     id == "ui" -> Color(0xFF8B5CF6)
-    id in setOf("media3", "ijk") -> Color(0xFF14B8A6)
+    id in setOf("media3", "ijk", "mpv") -> Color(0xFF14B8A6)
     id in setOf("node", "nodeprojects") -> Color(0xFF22C55E)
     id in setOf("java", "python", "quickjs") -> Color(0xFFF97316)
     id in setOf("webpages", "web", "webview") -> Color(0xFF06B6D4)
@@ -84,6 +87,7 @@ internal fun pluginIcon(id: String, kind: String = "plugin"): ImageVector = when
     id == "quickjs" -> Icons.Rounded.Javascript
     id == "media3" -> Icons.Rounded.PlayCircle
     id == "ijk" -> Icons.Rounded.Slideshow
+    id == "mpv" -> Icons.Rounded.Movie
     id in setOf("webpages", "web", "webview") -> Icons.Rounded.Language
     id == "ssh" -> Icons.Rounded.Terminal
     id == "nodeprojects" -> Icons.Rounded.FolderOpen
@@ -135,8 +139,10 @@ internal fun PluginCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val border = if (selected) BorderStroke(1.5.dp, colors.primary) else null
-    if (onClick != null) Surface(onClick = onClick, modifier = modifier, shape = themedShape(radius), color = color, border = border) { Column(content = content) }
-    else Surface(modifier = modifier, shape = themedShape(radius), color = color, border = border) { Column(content = content) }
+    // 玻璃模式轻量玻璃卡；经典模式 lightGlass 回落传入实色
+    val glassModifier = modifier.lightGlass(themedShape(radius), color)
+    if (onClick != null) Surface(onClick = onClick, modifier = glassModifier, shape = themedShape(radius), color = UiColor.Transparent, border = border) { Column(content = content) }
+    else Surface(modifier = glassModifier, shape = themedShape(radius), color = UiColor.Transparent, border = border) { Column(content = content) }
 }
 
 internal enum class PluginButtonStyle { Primary, Tonal, Soft, Danger, Ghost }

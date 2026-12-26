@@ -59,7 +59,7 @@ import com.github.tvbox.osc.util.PlayerHelper
 fun playbackSubtitle(): String = buildList {
     if (PlaybackPrefs.cinema) add("影院界面")
     add(PlayerHelper.getRenderName(PlaybackPrefs.render))
-    add(if (PlaybackPrefs.engine == 1) "IJK" else "EXO")
+    add(when (PlaybackPrefs.engine) { 1 -> "IJK"; 3 -> "MPV"; else -> "EXO" })
     if (PlaybackPrefs.autoPip) add("自动画中画")
     if (PlaybackPrefs.backgroundPlay) add("后台播放")
 }.joinToString(" · ")
@@ -162,8 +162,31 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     val seekStep = remember(resetKey) { Pref(PlaybackPrefs.seekStep) { PlaybackPrefs.seekStep = it } }
     val longPress = remember(resetKey) { Pref(PlaybackPrefs.longPressSpeed) { PlaybackPrefs.longPressSpeed = it } }
     val gestureSeek = remember(resetKey) { Pref(PlaybackPrefs.gestureSeek) { PlaybackPrefs.gestureSeek = it } }
+    val gestureSeekSensitivity = remember(resetKey) {
+        Pref(PlaybackPrefs.gestureSeekSensitivity) { PlaybackPrefs.gestureSeekSensitivity = it }
+    }
     val gestureLevel = remember(resetKey) { Pref(PlaybackPrefs.gestureLevel) { PlaybackPrefs.gestureLevel = it } }
+    val onlineSubSource = remember(resetKey) {
+        Pref(PlaybackPrefs.onlineSubtitleSource) { PlaybackPrefs.onlineSubtitleSource = it }
+    }
+    val onlineSubAutoSearch = remember(resetKey) {
+        Pref(PlaybackPrefs.onlineSubtitleAutoSearch) { PlaybackPrefs.onlineSubtitleAutoSearch = it }
+    }
+    val onlineSubAutoMount = remember(resetKey) {
+        Pref(PlaybackPrefs.onlineSubtitleAutoMount) { PlaybackPrefs.onlineSubtitleAutoMount = it }
+    }
     val controlStyle = remember(resetKey) { Pref(PlaybackPrefs.controlStyle) { PlaybackPrefs.controlStyle = it } }
+    val mpvHwdec = remember(resetKey) { Pref(PlaybackPrefs.mpvHwdec) { PlaybackPrefs.mpvHwdec = it } }
+    val mpvRenderer = remember(resetKey) { Pref(PlaybackPrefs.mpvRenderer) { PlaybackPrefs.mpvRenderer = it } }
+    val mpvScale = remember(resetKey) { Pref(PlaybackPrefs.mpvScale) { PlaybackPrefs.mpvScale = it } }
+    val mpvDeband = remember(resetKey) { Pref(PlaybackPrefs.mpvDeband) { PlaybackPrefs.mpvDeband = it } }
+    val mpvInterpolation = remember(resetKey) {
+        Pref(PlaybackPrefs.mpvInterpolation) { PlaybackPrefs.mpvInterpolation = it }
+    }
+    val mpvCache = remember(resetKey) { Pref(PlaybackPrefs.mpvCache) { PlaybackPrefs.mpvCache = it } }
+    val mpvTlsSkipVerify = remember(resetKey) {
+        Pref(PlaybackPrefs.mpvTlsSkipVerify) { PlaybackPrefs.mpvTlsSkipVerify = it }
+    }
 
     val ijkCodecs = remember {
         runCatching { com.github.tvbox.osc.api.ApiConfig.get().ijkCodes?.map { it.name } }
@@ -228,13 +251,13 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 }
             }
             SettingsBlock(title = "点播默认内核", hint = "播放器里临时切换的内核也会记在这里") {
-                SettingsChoices(listOf(2 to "EXO", 1 to "IJK"), engine.value, { engine.set(it) })
+                SettingsChoices(listOf(2 to "EXO", 1 to "IJK", 3 to "MPV"), engine.value, { engine.set(it) })
             }
             if (engine.value == 1) {
                 SettingsBlock(title = "IJK 解码方式", hint = "软解兼容性最好，硬解更省电") {
                     SettingsChoices(ijkCodecs.map { it to it }, ijkCodec.value, { ijkCodec.set(it) })
                 }
-            } else {
+            } else if (engine.value == 2) {
                 SettingsBlock(title = "EXO 视频解码", hint = "自动优先系统解码；遇到可恢复的视频解码错误时尝试 FFmpeg") {
                     SettingsChoices(listOf(0 to "自动", 1 to "系统", 2 to "FFmpeg 软解"), videoDecode.value, videoDecode::set)
                 }
@@ -253,6 +276,63 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
             }
             SettingsBlock(title = "默认画面比例", divider = false) {
                 SettingsChoices(ScaleChoices.map { it.value to it.label }, scale.value, { scale.set(it) }, columns = 3)
+            }
+        }
+
+        if (engine.value == 3) {
+            SettingsGroup(
+                "MPV",
+                footer = "MPV 内核专属，改动在下次起播时生效。gpu-next、EWA 缩放、去色带和补帧插值更吃 GPU，低端机发热或掉帧时关掉。",
+            ) {
+                SettingsBlock(title = "硬解模式", hint = "自动依次尝试硬解、硬解拷贝、软解；单选硬解失败时不自动回退") {
+                    SettingsChoices(
+                        listOf(0 to "自动", 1 to "硬解", 2 to "硬解拷贝", 3 to "软解"),
+                        mpvHwdec.value,
+                        { mpvHwdec.set(it) },
+                        columns = 4,
+                    )
+                }
+                SettingsBlock(title = "渲染器", hint = "gpu-next 基于 libplacebo，色调映射和缩放质量更好") {
+                    SettingsChoices(
+                        listOf(0 to "gpu", 1 to "gpu-next"),
+                        mpvRenderer.value,
+                        { mpvRenderer.set(it) },
+                    )
+                }
+                SettingsBlock(title = "缩放算法", hint = "放大低清片源时差异最明显；EWA LanczosSharp 最锐利也最吃 GPU") {
+                    SettingsChoices(
+                        listOf(0 to "默认", 1 to "双线性", 2 to "Mitchell", 3 to "Lanczos", 4 to "EWA LanczosSharp"),
+                        mpvScale.value,
+                        { mpvScale.set(it) },
+                        columns = 3,
+                    )
+                }
+                SettingsSwitchRow(
+                    title = "去色带",
+                    subtitle = "减轻暗部和渐变区域的色带断层",
+                    checked = mpvDeband.value,
+                    onCheckedChange = mpvDeband::set,
+                )
+                SettingsSwitchRow(
+                    title = "补帧插值",
+                    subtitle = "把低帧率画面插值到屏幕刷新率，运动更顺滑",
+                    checked = mpvInterpolation.value,
+                    onCheckedChange = mpvInterpolation::set,
+                )
+                SettingsSwitchRow(
+                    title = "跳过 TLS 证书验证",
+                    subtitle = "默认关。MPV 已用系统 CA 验证；自签/私有 CA 源打不开时再开，有中间人风险",
+                    checked = mpvTlsSkipVerify.value,
+                    onCheckedChange = mpvTlsSkipVerify::set,
+                )
+                SettingsBlock(title = "缓存大小", hint = "前向缓存上限，回退缓存为其一半；大缓存弱网更稳、占内存更多", divider = false) {
+                    SettingsChoices(
+                        listOf(0 to "32 MiB", 1 to "64 MiB", 2 to "128 MiB", 3 to "256 MiB"),
+                        mpvCache.value,
+                        { mpvCache.set(it) },
+                        columns = 4,
+                    )
+                }
             }
         }
 
@@ -354,13 +434,14 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 onCheckedChange = nextPreload::set,
             )
             if (nextPreload.value) {
-                val exoPrecacheReady = engine.value != 1 && media3Installed
+                val exoPrecacheReady = (engine.value == 2 && media3Installed) ||
+                    (engine.value == 3 && com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("mpv"))
                 SettingsSwitchRow(
                     title = "下一集预缓存",
                     subtitle = if (exoPrecacheReady) {
                         "提前缓冲下一集开头片段实现切集秒开，播完或退页后自动清理"
                     } else {
-                        "当前仅 EXO 内核支持预缓存，IJK 下仍可享受下一集地址预加载"
+                        "当前仅 EXO/MPV 内核支持预缓存，IJK 下仍可享受下一集地址预加载"
                     },
                     checked = nextPrecache.value && exoPrecacheReady,
                     enabled = exoPrecacheReady,
@@ -446,6 +527,35 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
         }
 
         SettingsGroup(
+            "在线字幕",
+            footer = "播放器字幕面板里可在线搜索字幕，下载后自动挂载；同片同集的选择会被记住。",
+        ) {
+            SettingsBlock(title = "字幕源", hint = "免费接口，可能偶尔不可用；后续可加更多源") {
+                SettingsChoices(
+                    com.github.tvbox.osc.mobile.ui.player.OnlineSubtitleSources.all
+                        .map { it.id to it.label },
+                    onlineSubSource.value,
+                    { onlineSubSource.set(it) },
+                )
+            }
+            SettingsSwitchRow(
+                title = "自动搜索字幕",
+                icon = Icons.Rounded.Subtitles,
+                iconColor = SettingsTint.Green,
+                subtitle = "没有内挂/外挂字幕时，自动搜第一条时长匹配的简体字幕并挂载",
+                checked = onlineSubAutoSearch.value,
+                onCheckedChange = onlineSubAutoSearch::set,
+            )
+            SettingsSwitchRow(
+                title = "记住字幕选择",
+                subtitle = "同片同集下次播放自动挂载上次选的在线字幕",
+                checked = onlineSubAutoMount.value,
+                onCheckedChange = onlineSubAutoMount::set,
+                divider = false,
+            )
+        }
+
+        SettingsGroup(
             "集号匹配",
             footer = "从集名里认出这是第几集，弹幕自动匹配和 TMDB 每集信息都靠它。认不准的集名可以在里面加一条自己的正则。",
         ) {
@@ -476,6 +586,13 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 checked = gestureSeek.value,
                 onCheckedChange = gestureSeek::set,
             )
+            SettingsBlock(title = "滑动快进灵敏度", hint = "滑满一屏约快进：低 90 秒 · 中 3 分钟 · 高 6 分钟（短视频按时长折算）") {
+                SettingsChoices(
+                    listOf(0 to "低", 1 to "中", 2 to "高"),
+                    gestureSeekSensitivity.value,
+                    { gestureSeekSensitivity.set(it) },
+                )
+            }
             SettingsSwitchRow(
                 title = "上下滑动调节亮度和音量",
                 subtitle = "左侧亮度，右侧音量；中间上下滑切全屏不受影响",

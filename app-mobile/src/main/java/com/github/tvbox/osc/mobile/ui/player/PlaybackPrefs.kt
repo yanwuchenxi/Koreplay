@@ -35,8 +35,20 @@ object PlaybackPrefs {
     private const val KEY_SEEK_STEP = "mobile_seek_step"
     private const val KEY_LONG_PRESS_SPEED = "mobile_long_press_speed"
     private const val KEY_GESTURE_SEEK = "mobile_gesture_seek"
+    private const val KEY_GESTURE_SEEK_SENSITIVITY = "mobile_gesture_seek_sensitivity"
     private const val KEY_GESTURE_LEVEL = "mobile_gesture_level"
     private const val KEY_CONTROL_STYLE = "mobile_player_style"
+    private const val KEY_ONLINE_SUB_SOURCE = "mobile_online_sub_source"
+    private const val KEY_ONLINE_SUB_AUTO_SEARCH = "mobile_online_sub_auto_search"
+    private const val KEY_ONLINE_SUB_AUTO_MOUNT = "mobile_online_sub_auto_mount"
+    // MPV 内核（键名与 player 模块 MpvPlayer 读取处保持一致）
+    private const val KEY_MPV_HWDEC = "mobile_mpv_hwdec"
+    private const val KEY_MPV_RENDERER = "mobile_mpv_renderer"
+    private const val KEY_MPV_SCALE = "mobile_mpv_scale"
+    private const val KEY_MPV_DEBAND = "mobile_mpv_deband"
+    private const val KEY_MPV_INTERPOLATION = "mobile_mpv_interpolation"
+    private const val KEY_MPV_CACHE = "mobile_mpv_cache"
+    private const val KEY_MPV_TLS_SKIP_VERIFY = "mobile_mpv_tls_skip_verify"
 
     const val STYLE_CLASSIC = 0
     const val STYLE_CINEMA = 1
@@ -65,7 +77,7 @@ object PlaybackPrefs {
         get() = Hawk.get(HawkConfig.PLAY_RENDER, 1)
         set(value) { Hawk.put(HawkConfig.PLAY_RENDER, value) }
 
-    /** 1 IJK，2 EXO */
+    /** 1 IJK，2 EXO，3 MPV */
     var engine: Int
         get() = Hawk.get(HawkConfig.PLAY_TYPE, 2)
         set(value) { Hawk.put(HawkConfig.PLAY_TYPE, value) }
@@ -228,9 +240,77 @@ object PlaybackPrefs {
         get() = Hawk.get(KEY_GESTURE_SEEK, true)
         set(value) { Hawk.put(KEY_GESTURE_SEEK, value) }
 
+    /** 左右滑动快进灵敏度：0 低，1 中（默认），2 高 */
+    var gestureSeekSensitivity: Int
+        get() = Hawk.get(KEY_GESTURE_SEEK_SENSITIVITY, 1).coerceIn(0, 2)
+        set(value) { Hawk.put(KEY_GESTURE_SEEK_SENSITIVITY, value.coerceIn(0, 2)) }
+
+    /**
+     * 滑满一屏对应的快进跨度（毫秒）：长内容封顶，低 90 秒 / 中 180 秒 / 高 360 秒；
+     * 短内容按时长一半封顶，避免一滑到底。实际位移再按 |f|^1.5 非线性映射（小幅精细、大幅加速）。
+     */
+    fun gestureSeekSpanMs(durationMs: Long): Long {
+        val cap = when (gestureSeekSensitivity) {
+            0 -> 90_000L
+            2 -> 360_000L
+            else -> 180_000L
+        }
+        return minOf(cap, (durationMs / 2).coerceAtLeast(1L))
+    }
+
     var gestureLevel: Boolean
         get() = Hawk.get(KEY_GESTURE_LEVEL, true)
         set(value) { Hawk.put(KEY_GESTURE_LEVEL, value) }
+
+    /** 在线字幕源：0 迅雷（预留多源，见 OnlineSubtitleSources） */
+    var onlineSubtitleSource: Int
+        get() = Hawk.get(KEY_ONLINE_SUB_SOURCE, 0)
+        set(value) { Hawk.put(KEY_ONLINE_SUB_SOURCE, value) }
+
+    /** 无内挂/外挂字幕时，自动在线搜第一条时长匹配的简体字幕并挂载；默认关，避免无感联网 */
+    var onlineSubtitleAutoSearch: Boolean
+        get() = Hawk.get(KEY_ONLINE_SUB_AUTO_SEARCH, false)
+        set(value) { Hawk.put(KEY_ONLINE_SUB_AUTO_SEARCH, value) }
+
+    /** 同片同集记住上次选的在线字幕，下次起播自动挂载；默认开 */
+    var onlineSubtitleAutoMount: Boolean
+        get() = Hawk.get(KEY_ONLINE_SUB_AUTO_MOUNT, true)
+        set(value) { Hawk.put(KEY_ONLINE_SUB_AUTO_MOUNT, value) }
+
+    /** MPV 硬解模式：0 自动（硬解→硬解拷贝→软解，默认），1 硬解，2 硬解拷贝，3 软解 */
+    var mpvHwdec: Int
+        get() = Hawk.get(KEY_MPV_HWDEC, 0).coerceIn(0, 3)
+        set(value) { Hawk.put(KEY_MPV_HWDEC, value.coerceIn(0, 3)) }
+
+    /** MPV 渲染器：0 gpu（默认），1 gpu-next（libplacebo） */
+    var mpvRenderer: Int
+        get() = Hawk.get(KEY_MPV_RENDERER, 0).coerceIn(0, 1)
+        set(value) { Hawk.put(KEY_MPV_RENDERER, value.coerceIn(0, 1)) }
+
+    /** MPV 缩放算法：0 默认，1 双线性，2 Mitchell，3 Lanczos，4 EWA LanczosSharp */
+    var mpvScale: Int
+        get() = Hawk.get(KEY_MPV_SCALE, 0).coerceIn(0, 4)
+        set(value) { Hawk.put(KEY_MPV_SCALE, value.coerceIn(0, 4)) }
+
+    /** MPV 去色带（deband），默认关 */
+    var mpvDeband: Boolean
+        get() = Hawk.get(KEY_MPV_DEBAND, false)
+        set(value) { Hawk.put(KEY_MPV_DEBAND, value) }
+
+    /** MPV 补帧插值（interpolation + display-resample），默认关 */
+    var mpvInterpolation: Boolean
+        get() = Hawk.get(KEY_MPV_INTERPOLATION, false)
+        set(value) { Hawk.put(KEY_MPV_INTERPOLATION, value) }
+
+    /** MPV 缓存大小：0 32MiB，1 64MiB（默认），2 128MiB，3 256MiB */
+    var mpvCache: Int
+        get() = Hawk.get(KEY_MPV_CACHE, 1).coerceIn(0, 3)
+        set(value) { Hawk.put(KEY_MPV_CACHE, value.coerceIn(0, 3)) }
+
+    /** MPV 跳过 TLS 证书验证，默认关；仅自签/私有 CA 源打不开时开，有中间人风险 */
+    var mpvTlsSkipVerify: Boolean
+        get() = Hawk.get(KEY_MPV_TLS_SKIP_VERIFY, false)
+        set(value) { Hawk.put(KEY_MPV_TLS_SKIP_VERIFY, value) }
 
     fun reset() {
         Hawk.delete(com.github.tvbox.osc.player.ExoPlayer.VIDEO_DECODE_KEY)
@@ -244,7 +324,10 @@ object PlaybackPrefs {
             KEY_NEXT_PRECACHE_LEVEL, KEY_NEXT_SEAMLESS,
             KEY_RESUME_PROGRESS, KEY_REMEMBER_SPEED,
             KEY_AUTO_FULLSCREEN, KEY_FULLSCREEN_ORIENTATION, KEY_CELLULAR_HINT, KEY_DANMAKU_TOAST, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
-            KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_LEVEL,
+            KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_SEEK_SENSITIVITY, KEY_GESTURE_LEVEL,
+            KEY_ONLINE_SUB_SOURCE, KEY_ONLINE_SUB_AUTO_SEARCH, KEY_ONLINE_SUB_AUTO_MOUNT,
+            KEY_MPV_HWDEC, KEY_MPV_RENDERER, KEY_MPV_SCALE,
+            KEY_MPV_DEBAND, KEY_MPV_INTERPOLATION, KEY_MPV_CACHE, KEY_MPV_TLS_SKIP_VERIFY,
         ).forEach { Hawk.delete(it) }
         backgroundPlayState.value = false
         controlStyle = STYLE_CLASSIC

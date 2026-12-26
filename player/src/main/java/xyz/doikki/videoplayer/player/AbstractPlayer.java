@@ -135,6 +135,13 @@ public abstract class AbstractPlayer {
     }
 
     /**
+     * 内挂字幕开关（mpv/libass 等自渲染内挂字幕的内核实现）。
+     * 宿主选外挂/在线字幕时关内挂轨防双字幕；默认无操作。
+     */
+    public void setEmbeddedSubtitleEnabled(boolean enabled) {
+    }
+
+    /**
      * 调整进度
      */
     public abstract void seekTo(long time);

@@ -177,6 +177,13 @@ internal fun DrawScope.paintDecoration(dec: RDecoration) {
     // 背景：gradient 存在时 color 不生效
     val gradient = dec.gradient
     val color = dec.color
+    // 全界面液态玻璃：DIY 圆角实色容器（卡片/面板量级）自动玻璃化——半透明渐变+高光+渐变描边，
+    // 主题文件不用改；decoration 里 glass:false 可保持实色，glass:true 强制玻璃。
+    // 小徽章/按钮（<140x48dp）、全屏根背景（无圆角/渐变）不处理，避免洗掉强调色与主题底色。
+    val theme = com.github.tvbox.osc.mobile.ui.theme.ThemeState.config.value
+    val glassOn = theme.uiStyle == com.github.tvbox.osc.mobile.ui.theme.UiStyle.MODERN && theme.glassUi
+    val glassify = color != null && gradient == null && rrect != null && color.alpha > 0.85f &&
+        (dec.glass ?: (glassOn && size.width / d >= 140f && size.height / d >= 48f))
     if (gradient != null || color != null) {
         val brush = gradient?.toBrush(rect)
         when {
@@ -186,10 +193,43 @@ internal fun DrawScope.paintDecoration(dec: RDecoration) {
             }
             rrect != null -> {
                 val path = Path().apply { addRoundRect(rrect) }
-                if (brush != null) drawPath(path, brush) else drawPath(path, color!!)
+                when {
+                    brush != null -> drawPath(path, brush)
+                    glassify -> {
+                        val dark = color!!.let { (it.red + it.green + it.blue) / 3f < 0.5f }
+                        drawPath(
+                            path,
+                            Brush.verticalGradient(
+                                0f to color.copy(alpha = 0.62f),
+                                0.55f to color.copy(alpha = 0.50f),
+                                1f to color.copy(alpha = 0.42f),
+                            ),
+                        )
+                        drawPath(
+                            path,
+                            Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = if (dark) 0.14f else 0.42f),
+                                0.38f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = if (dark) 0.16f else 0.05f),
+                            ),
+                        )
+                    }
+                    else -> drawPath(path, color!!)
+                }
             }
             else -> if (brush != null) drawRect(brush) else drawRect(color!!)
         }
+    }
+    if (glassify && rrect != null && dec.border == null) {
+        // 玻璃渐变描边（主题自带边框时不叠加）
+        val path = Path().apply { addRoundRect(rrect.deflateWithRadii(0.5f * d, 0.5f * d, 0.5f * d, 0.5f * d)) }
+        drawPath(
+            path,
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.18f), Color.Black.copy(alpha = 0.08f)),
+            ),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1f * d),
+        )
     }
 
     // 边框

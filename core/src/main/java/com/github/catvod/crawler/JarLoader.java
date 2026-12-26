@@ -77,6 +77,14 @@ public class JarLoader {
         recent = MAIN_KEY;
     }
 
+    /** 长按刷新：只失效 spider 实例（下次重新 init），保留已加载 jar 类加载器，避免主 jar 丢失。 */
+    public void invalidateSpiders() {
+        for (Spider spider : spiders.values()) {
+            try { spider.destroy(); } catch (Throwable ignored) {}
+        }
+        spiders.clear();
+    }
+
     private boolean load(String key, File file) {
         com.github.tvbox.osc.security.ExecutionGuard.require("java");
         if (Thread.interrupted()) return false;

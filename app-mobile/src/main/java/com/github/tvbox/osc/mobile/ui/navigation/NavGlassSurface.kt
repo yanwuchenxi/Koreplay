@@ -23,6 +23,8 @@ import com.github.tvbox.osc.mobile.ui.theme.NavGlass
 import com.github.tvbox.osc.mobile.ui.theme.NavMaterial
 import com.github.tvbox.osc.mobile.ui.theme.NavigationConfig
 import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeSourceSelection
+import com.github.tvbox.osc.mobile.ui.theme.glass.HazeHomeListKey
 import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -89,13 +91,13 @@ internal fun NavGlassSurface(
         NavMaterial.TRANSLUCENT -> Modifier.background(tintColor)
         NavMaterial.FROSTED, NavMaterial.LIQUID -> if (liquid) {
             Modifier.hazeGlass(
-                input = HazeInput.Backdrop(hazeState),
+                input = HazeInput.Backdrop(HazeInput.Sources(hazeState, selection = HazeSourceSelection.Behind.where { it.key != HazeHomeListKey })),
                 style = glassStyle,
                 performanceMode = HazePerformanceMode.Default,
             )
         } else {
             Modifier.hazeBlur(
-                input = HazeInput.Backdrop(hazeState),
+                input = HazeInput.Backdrop(HazeInput.Sources(hazeState, selection = HazeSourceSelection.Behind.where { it.key != HazeHomeListKey })),
                 style = HazeBlurStyle {
                     // Explicitly enable the RenderScript fallback on Android 8–11.
                     blurEnabled(true)

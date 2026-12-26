@@ -180,3 +180,7 @@ class Spider(metaclass=ABCMeta):
     def delCache(self, key):
         r = self.fetch(f'http://127.0.0.1:{Proxy.getPort(self)}/cache?do=del&key={key}', timeout=5)
         return 'succeed' if r.status_code == 200 else 'failed'
+
+
+# 兼容层：from base.spider import BaseSpider
+BaseSpider = Spider

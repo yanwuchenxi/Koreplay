@@ -43,11 +43,11 @@ internal fun TrendingItems(items: List<TrendingItem>, viewMode: Int, columns: In
                     row.forEach { (index, item) ->
                         Column(Modifier.weight(1f).modernClick(pressed = 0.96f) { onOpen(item) }) {
                             val shape = RoundedCornerShape(ModernTokens.PosterRadius)
-                            Box(Modifier.fillMaxWidth().aspectRatio(0.75f).clip(shape).border(0.6.dp, palette.separator, shape)) {
+                            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(shape).border(0.6.dp, palette.separator, shape)) {
                                 ModernPoster(item.cover, item.title, Modifier.fillMaxSize())
                                 RankBadge(index, Modifier.align(Alignment.TopStart))
                             }
-                            Text(item.title, color = palette.label, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp, start = 2.dp))
+                            Text(item.title, color = palette.label, fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp, start = 2.dp))
                             if (item.pv.isNotEmpty()) {
                                 Text(item.pv, color = palette.secondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(start = 2.dp, top = 1.dp))
                             }

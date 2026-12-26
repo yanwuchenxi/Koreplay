@@ -29,7 +29,7 @@ def asset_index(releases):
 
 
 def host_filename(version):
-    return f"Koreplay-mobile-universal-v{version}.apk"
+    return f"YanPlay-mobile-universal-v{version}.apk"
 
 
 def plugin_filename(identity, abi, version):

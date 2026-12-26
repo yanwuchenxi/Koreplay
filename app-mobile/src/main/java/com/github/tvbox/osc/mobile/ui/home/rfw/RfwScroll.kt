@@ -8,7 +8,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -31,11 +34,31 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
 import kotlin.math.roundToInt
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import com.github.tvbox.osc.mobile.ui.home.centerLazyItem
 
 /** 宿主给 PeekStickyGrid 的回调：滚到底部附近加载下一页、共享滚动状态 */
 class RfwScrollHost(
     val onNearEnd: () -> Unit = {},
     val gridState: LazyListState? = null,
+    /** 当前选中分类 id：主题横向分类行（子项带 selectType 事件）据此把选中胶囊滚到中央 */
+    val selectedTypeId: String = "",
 )
 
 val LocalRfwScrollHost = compositionLocalOf { RfwScrollHost() }
@@ -52,6 +75,20 @@ private fun Modifier.viewportFill(): Modifier = layout { m, c ->
     val h = if (c.hasBoundedHeight) c.maxHeight else c.minHeight
     val p = m.measure(Constraints.fixed(w, h))
     layout(w, h) { p.place(0, 0) }
+}
+
+/** 子树里 selectType 事件的 typeId（主题分类胶囊的标记）；没有返回 null */
+private fun selectTypeIdOf(e: RfwElement, depth: Int = 0): String? {
+    if (depth > 12) return null
+    for (v in e.args.values) {
+        when (v) {
+            is RfwEvent -> if (v.name == "selectType") (v.arguments["typeId"] as? String)?.let { return it }
+            is RfwElement -> selectTypeIdOf(v, depth + 1)?.let { return it }
+            is List<*> -> for (item in v) if (item is RfwElement) selectTypeIdOf(item, depth + 1)?.let { return it }
+            is Map<*, *> -> for (item in v.values) if (item is RfwElement) selectTypeIdOf(item, depth + 1)?.let { return it }
+        }
+    }
+    return null
 }
 
 /**
@@ -72,6 +109,12 @@ internal fun RfwListView(e: RfwElement, modifier: Modifier) {
     val itemExtent = e.double("itemExtent")?.toFloat()
     val children = e.children()
     val density = LocalDensity.current
+    // 横向分类行同步滚动：子项带 selectType 事件即分类胶囊行，选中变化（点选/左右滑切分类）
+    // 时把选中胶囊滚到行中央，与经典/现代 CategoryBar 同口径。此前 DIY 行无滚动状态、从不跟随。
+    val hostSelectedTypeId = LocalRfwScrollHost.current.selectedTypeId
+    val categoryTypeIds = if (horizontal) children.map { selectTypeIdOf(it) } else emptyList()
+    val isCategoryRow = categoryTypeIds.any { it != null }
+    val selectedIndex = if (isCategoryRow) categoryTypeIds.indexOf(hostSelectedTypeId) else -1
 
     CompositionLocalProvider(LocalRfwMediaPadding provides innerMedia) {
         BoxWithConstraints(modifier, propagateMinConstraints = true) {
@@ -85,7 +128,19 @@ internal fun RfwListView(e: RfwElement, modifier: Modifier) {
             }
             if (mainBounded && crossBounded && !shrinkWrap) {
                 if (horizontal) {
-                    LazyRow(Modifier.viewportFill(), contentPadding = contentPadding, reverseLayout = reverse, userScrollEnabled = !LocalRfwStatic.current) {
+                    val rowState = rememberLazyListState()
+                    var firstLayout by remember { mutableStateOf(true) }
+                    LaunchedEffect(selectedIndex, children.size) {
+                        if (selectedIndex < 0) return@LaunchedEffect
+                        snapshotFlow { rowState.layoutInfo.totalItemsCount }.first { it > 0 }
+                        if (firstLayout) {
+                            firstLayout = false
+                            rowState.scrollToItem(selectedIndex)
+                        } else {
+                            centerLazyItem(rowState, selectedIndex, animate = true)
+                        }
+                    }
+                    LazyRow(Modifier.viewportFill(), state = rowState, contentPadding = contentPadding, reverseLayout = reverse, userScrollEnabled = !LocalRfwStatic.current) {
                         items(children.size) { i -> FForce(transform = itemTransform) { RfwNode(children[i]) } }
                     }
                 } else {
@@ -101,8 +156,33 @@ internal fun RfwListView(e: RfwElement, modifier: Modifier) {
                     horizontal -> Modifier.horizontalScroll(scroll, reverseScrolling = reverse)
                     else -> Modifier.verticalScroll(scroll, reverseScrolling = reverse)
                 }
+                // shrinkWrap 分类行同样同步：记录各胶囊在内容中的位置，选中变化时滚到中央
+                val itemPos = remember { mutableStateMapOf<Int, Pair<Int, Int>>() }
+                var firstLayout by remember { mutableStateOf(true) }
+                val viewportW = constraints.maxWidth
+                LaunchedEffect(selectedIndex, children.size) {
+                    if (selectedIndex < 0 || !mainBounded || viewportW == INF) return@LaunchedEffect
+                    val (x, w) = snapshotFlow { itemPos[selectedIndex] }.first { it != null }!!
+                    val target = (x + w / 2 - viewportW / 2).coerceIn(0, scroll.maxValue.coerceAtLeast(0))
+                    if (firstLayout) {
+                        firstLayout = false
+                        scroll.scrollTo(target)
+                    } else {
+                        scroll.animateScrollTo(target)
+                    }
+                }
                 Layout(
-                    contents = children.map { c -> @Composable { RfwNode(c) } },
+                    contents = children.mapIndexed { i, c ->
+                        @Composable {
+                            if (isCategoryRow) {
+                                Box(Modifier.onGloballyPositioned { itemPos[i] = it.positionInParent().x.toInt() to it.size.width }) {
+                                    RfwNode(c)
+                                }
+                            } else {
+                                RfwNode(c)
+                            }
+                        }
+                    },
                     modifier = Modifier.clipToBounds().then(scrollMod),
                 ) { groups, c ->
                     val pl = with(density) { px(padding.left) }
@@ -238,7 +318,10 @@ internal fun PeekStickyGrid(e: RfwElement, modifier: Modifier) {
     val pinnedHeight = (e.double("pinnedHeight") ?: 54.0).toFloat()
     val sectionHeight = (e.double("sectionHeight") ?: 42.0).toFloat()
     val columns = (e.int("crossAxisCount") ?: 3).coerceAtLeast(1)
-    val aspect = (e.double("childAspectRatio") ?: 0.58).toFloat().takeIf { it > 0f } ?: 0.58f
+    // 竖版海报网格（ratio<1）：cell 里海报是 Expanded，标题改 3 行后旧主题 ratio 0.61 会把海报挤成横图；
+    // 宿主钳到 ≤0.50 保海报接近 2:3。banner/list 的 ratio≥1 不受影响。
+    val aspectRaw = (e.double("childAspectRatio") ?: 0.50).toFloat().takeIf { it > 0f } ?: 0.50f
+    val aspect = if (aspectRaw < 1f) aspectRaw.coerceAtMost(0.50f) else aspectRaw
     val mainSpacing = (e.double("mainAxisSpacing") ?: 8.0).toFloat()
     val crossSpacing = (e.double("crossAxisSpacing") ?: 12.0).toFloat()
     val hPad = (e.double("horizontalPadding") ?: 16.0).toFloat()
@@ -284,11 +367,22 @@ internal fun PeekStickyGrid(e: RfwElement, modifier: Modifier) {
         }.collect { after -> if (after < 360f) nearEnd.value() }
     }
 
-    FPadding(REdges(0f, view.top + topExtra, 0f, view.bottom), modifier) {
+    // 真沉浸：状态栏 inset 不再垫在滚动视口外（那样内容永远滚不到状态栏下、顶部割裂成一条），
+    // 改作 LazyColumn 的 contentPadding——视口铺满全屏，内容滚动时从状态栏下透过，
+    // sticky 吸顶栏仍停在 contentPadding 顶边（状态栏下方）。底部 inset 同理进 contentPadding。
+    FPadding(REdges(0f, 0f, 0f, 0f), modifier) {
         BoxWithConstraints(propagateMinConstraints = true) {
             val viewportH = constraints.maxHeight
             RefreshWrap(refreshEnabled, refreshing, refreshColor, refreshBackground, { refreshEvent?.let(dispatchEvent.value) }) {
-            LazyColumn(Modifier.viewportFill(), state = state, userScrollEnabled = !LocalRfwStatic.current) {
+            val peekHaze = LocalRfwPeekHost.current.hazeState
+            LazyColumn(
+                Modifier.viewportFill()
+                    // 网格层 z=0 源：吸顶胶囊抽到列表外 overlay 后是整页 z=1 源的后代，
+                    // Behind 选这层（海报从胶囊下滚过时被折射/磨砂）
+                    .then(if (peekHaze != null) Modifier.hazeSource(peekHaze, zIndex = 0f, key = "rfwGrid") else Modifier),
+                state = state, userScrollEnabled = !LocalRfwStatic.current,
+                contentPadding = PaddingValues(top = (view.top + topExtra).dp, bottom = view.bottom.dp),
+            ) {
                 if (heroHeight != 0f) {
                     item(key = "hero", contentType = "hero") {
                         if (heroHeight < 0f) {
@@ -298,10 +392,13 @@ internal fun PeekStickyGrid(e: RfwElement, modifier: Modifier) {
                         }
                     }
                 }
-                stickyHeader(key = "pinned", contentType = "pinned") {
-                    CompositionLocalProvider(LocalRfwMediaPadding provides REdges.Zero) {
-                        FForce(transform = { c -> Constraints.fixed(c.maxWidth, px(pinnedHeight)) }) { RfwNode(pinned) }
-                    }
+                // 吸顶栏本体抽到列表外 overlay（见下方）：留在 stickyHeader 里它是网格源的后代，
+                // Haze Behind 永不选祖先源，PeekGlass 胶囊采不到海报。列表里只留等高占位保几何。
+                item(key = "pinnedSpacer", contentType = "pinnedSpacer") {
+                    // 无 hero 时顶栏完全固定在视口顶（overlay y=0），占位只需 pinnedHeight：
+                    // contentPadding 已让出状态栏，内容正好接在固定栏下方，滚动零位移。
+                    val spacerH = if (heroHeight == 0f) pinnedHeight else pinnedHeight + view.top
+                    FForce(transform = { c -> Constraints.fixed(c.maxWidth, px(spacerH)) }) {}
                 }
                 if (sectionHeight > 0f) {
                     item(key = "section", contentType = "section") {
@@ -332,6 +429,58 @@ internal fun PeekStickyGrid(e: RfwElement, modifier: Modifier) {
                     }
                 }
             }
+            }
+            // 吸顶栏 overlay：Y 跟随占位 item，滚到视口顶（0）后钉住，与原 stickyHeader 几何一致；
+            // 内层 padding(top=view.top) 同原实现，顶栏不滑进状态栏。
+            if (pinned != null) {
+                val dragScope = rememberCoroutineScope()
+                val pinnedY by remember(state, heroHeight, view.top, topExtra) {
+                    derivedStateOf {
+                        val info = state.layoutInfo
+                        val spacer = info.visibleItemsInfo.firstOrNull { it.key == "pinnedSpacer" }
+                        when {
+                            // 无 hero：顶栏+分类行完全固定悬浮，不随滚动位移（旧实现会先上滑一个状态栏高度）
+                            heroHeight == 0f -> 0
+                            spacer != null -> max(0, spacer.offset)
+                            // 占位已滚出（firstVisible 在其后）→ 钉在顶
+                            state.firstVisibleItemIndex > if (heroHeight != 0f) 1 else 0 -> 0
+                            // hero 还没滚完、占位在折叠线下：按 hero 剩余高度推算
+                            heroHeight > 0f -> with(density) {
+                                ((view.top + topExtra + heroHeight).dp.roundToPx() - state.firstVisibleItemScrollOffset)
+                                    .coerceAtLeast(0)
+                            }
+                            else -> 0
+                        }
+                    }
+                }
+                // 外层 fillMaxSize 只为隔离 BoxWithConstraints 传下的整屏最小约束，
+                // 本身无指针修饰、不挡下层触摸；真正占位/拦截的只有内层吸顶栏高度
+                Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .offset { IntOffset(0, pinnedY) }
+                        .fillMaxWidth()
+                        .height((pinnedHeight + view.top).dp)
+                        // overlay 不在 LazyColumn 里：竖拖转发给列表滚动（原 stickyHeader 可拖滚），
+                        // 横向分类行手势不受影响（只认竖向拖动），点按照常
+                        .pointerInput(state) {
+                            detectVerticalDragGestures { change, dragAmount ->
+                                change.consume()
+                                dragScope.launch { state.scrollBy(-dragAmount) }
+                            }
+                        },
+                    propagateMinConstraints = true,
+                ) {
+                    CompositionLocalProvider(LocalRfwMediaPadding provides REdges.Zero) {
+                        FForce(transform = { c -> Constraints.fixed(c.maxWidth, px(pinnedHeight + view.top)) }) {
+                            Box(
+                                Modifier.fillMaxSize().padding(top = view.top.dp),
+                                propagateMinConstraints = true,
+                            ) { RfwNode(pinned) }
+                        }
+                    }
+                }
+                }
             }
             if (collapsed != null && heroHeight != 0f) {
                 val show by remember(state) { derivedStateOf { state.firstVisibleItemIndex > 0 } }

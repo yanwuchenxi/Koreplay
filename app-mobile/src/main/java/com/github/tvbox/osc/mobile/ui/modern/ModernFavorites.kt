@@ -126,7 +126,7 @@ private fun FavoriteCard(item: FavoriteItem, onOpen: () -> Unit, onDelete: () ->
     val palette = modernPalette()
     val shape = RoundedCornerShape(ModernTokens.PosterRadius)
     Column(Modifier.modernClick(pressed = 0.965f, onLongClick = onLongPress, onClick = onOpen)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.75f).clip(shape).border(0.6.dp, palette.separator, shape)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(shape).border(0.6.dp, palette.separator, shape)) {
             ModernPoster(item.pic, item.name, Modifier.fillMaxSize())
             item.sourceName?.takeIf { it.isNotEmpty() }?.let {
                 PosterBadge(it, Modifier.align(Alignment.BottomStart).padding(6.dp))

@@ -63,8 +63,6 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuNotStarted
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuScheduleWindow
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuShowDays
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuUpNext
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuth
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync
 import com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop
 import com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance
 import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
@@ -88,7 +86,6 @@ private class WeekState(
     val unwatched: List<ZhuijuFollow>,
     val footer: String?,
     val empty: Boolean,
-    val connected: Boolean,
     val followCount: Int,
 )
 
@@ -97,7 +94,7 @@ private const val UNWATCHED_PREVIEW = 3
 
 /**
  * 追更周历（底部 tab），一页到底：
- * 顶栏（标题、同步状态、刷新、全部追更）→ 月历（有更新的日子标集数）→ 选中那天按剧合并的更新卡 →
+ * 顶栏（标题、本机状态、刷新、全部追更）→ 月历（有更新的日子标集数）→ 选中那天按剧合并的更新卡 →
  * 「还没看」（已经播出还没看的剧，没有就不显示）。全部追更从顶栏打开底部面板。
  * 页面不铺底色、不做模糊背景，直接坐在壳子的壁纸 / 主题底上；横屏左月历、右当天更新。
  */
@@ -105,7 +102,6 @@ private const val UNWATCHED_PREVIEW = 3
 @Composable
 fun ZhuijuWeekScreen(
     onResume: (ZhuijuFollow) -> Unit,
-    onOpenTrakt: () -> Unit,
     onOpenSearch: (String) -> Unit,
     onOpenTmdb: (ZhuijuFollow) -> Unit,
     contentPadding: PaddingValues = PaddingValues(0.dp),
@@ -113,10 +109,7 @@ fun ZhuijuWeekScreen(
     val context = LocalContext.current
     val c = weekColors()
     val follows by ZhuijuFollowStore.follows.collectAsStateWithLifecycle()
-    val syncStatus by TraktSync.status.collectAsStateWithLifecycle()
-    val auth by TraktAuth.state.collectAsStateWithLifecycle()
     val metaRefreshing by ZhuijuMeta.refreshing.collectAsStateWithLifecycle()
-    val connected = remember(auth) { TraktAuth.isConnected }
     val zone = remember { ZoneId.systemDefault() }
     // 跨过零点自动换「今天」
     val today by produceState(LocalDate.now(zone)) {
@@ -136,7 +129,6 @@ fun ZhuijuWeekScreen(
     var calendarExpanded by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        TraktSync.requestSync()
         ZhuijuMeta.requestRefresh()
     }
 
@@ -146,7 +138,7 @@ fun ZhuijuWeekScreen(
     val days = remember(follows, grid) { zhuijuDays(follows, grid.first(), grid.size, zone) }
     val stats = remember(days) { zhuijuDayStats(days) }
     val (windowFrom, windowTo) = zhuijuScheduleWindow(today)
-    val state = remember(follows, today, month, selected, days, connected) {
+    val state = remember(follows, today, month, selected, days) {
         val day = days.firstOrNull { it.date == selected } ?: zhuijuDays(follows, selected, 1, zone).first()
         WeekState(
             today = today,
@@ -159,22 +151,13 @@ fun ZhuijuWeekScreen(
             unwatched = zhuijuUpNext(follows) + zhuijuNotStarted(follows),
             footer = if (month.atEndOfMonth().isBefore(windowFrom) || month.atDay(1).isAfter(windowTo)) "排期只覆盖本月和接下来两个月" else null,
             empty = follows.isEmpty(),
-            connected = connected,
             followCount = follows.size,
         )
     }
 
-    val sync = when {
-        !connected -> WeekSync(c.muted, "仅本机")
-        syncStatus.running -> WeekSync(Color(0xFFFF9F0A), "同步中")
-        syncStatus.blocked > 0 || syncStatus.error != null -> WeekSync(Color(0xFFFF453A), "同步失败")
-        syncStatus.pending > 0 -> WeekSync(Color(0xFFFF9F0A), "待同步 ${syncStatus.pending}")
-        syncStatus.lastSyncAt == null -> WeekSync(c.muted, "尚未同步")
-        else -> WeekSync(Color(0xFF30D158), "已同步")
-    }
-    val refreshing = syncStatus.running || metaRefreshing
+    val sync = if (metaRefreshing) WeekSync(Color(0xFFFF9F0A), "刷新中") else WeekSync(c.muted, "保存在本机")
+    val refreshing = metaRefreshing
     val onRefresh = {
-        TraktSync.requestSync(force = true)
         ZhuijuMeta.requestRefresh(force = true)
     }
 
@@ -220,7 +203,7 @@ fun ZhuijuWeekScreen(
         ) {
             val header: @Composable (Modifier, Boolean) -> Unit = { modifier, compact ->
                 WeekHeader(
-                    c, sync, refreshing, onSync = onOpenTrakt, onRefresh = onRefresh, modifier = modifier,
+                    c, sync, refreshing, onSync = onRefresh, onRefresh = onRefresh, modifier = modifier,
                     compact = compact, followCount = state.followCount, onAll = { showAll = true },
                 )
             }
@@ -228,7 +211,7 @@ fun ZhuijuWeekScreen(
                 Landscape(
                     c, state, bottom, layout.shortHeight, actions, header, unwatchedExpanded,
                     onExpand = { unwatchedExpanded = !unwatchedExpanded },
-                    onSelect = ::select, onMonth = ::changeMonth, onToday = { select(today) }, onOpenTrakt = onOpenTrakt,
+                    onSelect = ::select, onMonth = ::changeMonth, onToday = { select(today) },
                 )
             } else {
                 Portrait(
@@ -237,7 +220,7 @@ fun ZhuijuWeekScreen(
                     calendarExpanded = calendarExpanded,
                     onToggleCalendar = { calendarExpanded = !calendarExpanded },
                     onWeek = { delta -> select(selected.plusWeeks(delta.toLong())) },
-                    onSelect = ::select, onMonth = ::changeMonth, onToday = { select(today) }, onOpenTrakt = onOpenTrakt,
+                    onSelect = ::select, onMonth = ::changeMonth, onToday = { select(today) },
                 )
             }
         }
@@ -289,7 +272,6 @@ private fun Portrait(
     onSelect: (LocalDate) -> Unit,
     onMonth: (Int) -> Unit,
     onToday: () -> Unit,
-    onOpenTrakt: () -> Unit,
 ) {
     val listState = rememberLazyListState()
     NavigationScrollToTop(listState)
@@ -301,7 +283,7 @@ private fun Portrait(
     ) {
         item(key = "header") { header(Modifier.padding(start = 6.dp, top = 14.dp, bottom = 2.dp), false) }
         if (state.empty) {
-            item(key = "empty") { EmptyFollows(c, state.connected, onOpenTrakt) }
+            item(key = "empty") { EmptyFollows(c) }
             return@LazyColumn
         }
         item(key = "calendar") {
@@ -367,13 +349,12 @@ private fun Landscape(
     onSelect: (LocalDate) -> Unit,
     onMonth: (Int) -> Unit,
     onToday: () -> Unit,
-    onOpenTrakt: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         header(Modifier.padding(start = 4.dp, top = if (shortHeight) 8.dp else 14.dp, bottom = if (shortHeight) 8.dp else 12.dp), true)
         if (state.empty) {
             Box(Modifier.fillMaxSize().padding(bottom = bottom), contentAlignment = Alignment.TopCenter) {
-                EmptyFollows(c, state.connected, onOpenTrakt, Modifier.width(520.dp))
+                EmptyFollows(c, Modifier.width(520.dp))
             }
             return@Column
         }

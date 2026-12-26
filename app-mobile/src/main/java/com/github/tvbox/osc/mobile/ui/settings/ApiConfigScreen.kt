@@ -720,8 +720,8 @@ private fun ApiConfigCard(
                 Text(
                     text = when {
                         aggregate -> "本地 py/js 与自定义站源"
-                        line.isNode -> "Node.js 接口 · " + line.url
-                        else -> line.url
+                        line.isNode -> "Node.js 接口 · " + com.github.tvbox.osc.mobile.ui.local.LocalConfig.display(line.url)
+                        else -> com.github.tvbox.osc.mobile.ui.local.LocalConfig.display(line.url)
                     },
                     fontSize = 12.sp,
                     color = scheme.onSurfaceVariant,

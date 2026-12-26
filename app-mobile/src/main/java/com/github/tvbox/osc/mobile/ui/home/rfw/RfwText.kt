@@ -178,7 +178,10 @@ internal fun RfwText(e: RfwElement, modifier: Modifier) {
         return
     }
     BasicText(
-        text = text,
+        // 多行标题防「[中/字]番号」式回溯断行（见 posterTitleNoBreak）
+        text = if ((maxLines ?: 1) > 1) {
+            com.github.tvbox.osc.mobile.ui.component.posterTitleNoBreak(text)
+        } else text,
         modifier = modifier,
         style = compose,
         overflow = overflow,

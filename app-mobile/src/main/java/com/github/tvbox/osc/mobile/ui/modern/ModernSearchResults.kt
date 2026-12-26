@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.lightGlass
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -194,8 +196,7 @@ private fun ResultRow(item: VodItem, showSource: Boolean, onClick: () -> Unit) {
             .fillMaxWidth()
             .padding(bottom = 8.dp)
             .modernClick(pressed = 0.98f, onClick = onClick)
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.card)
+            .lightGlass(RoundedCornerShape(14.dp), palette.card)
             .padding(10.dp),
     ) {
         ModernPoster(item.pic, item.name, Modifier.size(width = 66.dp, height = 88.dp).clip(RoundedCornerShape(9.dp)))

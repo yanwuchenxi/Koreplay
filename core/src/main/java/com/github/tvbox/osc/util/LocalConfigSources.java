@@ -104,6 +104,15 @@ public final class LocalConfigSources {
         catch (IOException error) { return true; } // Invalid metadata must not silently enable a stale cache.
     }
 
+    /** 本机文件地址（关联原文件/本地路径），不是远程 clan 局域网地址。 */
+    public static boolean isLocalAddress(String api) {
+        if (api == null) return false;
+        String address = api.trim().split(";md5;|;pk;", 2)[0];
+        return address.startsWith("clan://localhost/") || address.startsWith("file://")
+                || address.startsWith("http://127.0.0.1") && address.contains("/file/")
+                || address.startsWith("http://localhost") && address.contains("/file/");
+    }
+
     public static boolean isLinked(Context context, String api) {
         try {
             Source source = find(context, api);

@@ -58,6 +58,11 @@ internal fun ModernFilterBar(
     // 横屏手机屏高只有三百多 dp：筛选最多露两行，其余进「更多」，列表才放得下
     val maxRows = if (com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().let { it.landscape && it.heightDp < 720 }) 2 else MaxRows
     val rows = groups.size.coerceAtMost(maxRows)
+    com.github.tvbox.osc.mobile.ui.theme.glass.FloatingGlass(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+        shape = RoundedCornerShape(20.dp),
+        fallback = palette.card,
+    ) {
     Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
         LazyColumn(Modifier.height((40 * rows).dp)) {
             // 源站可能返回重复 key，带索引
@@ -112,6 +117,7 @@ internal fun ModernFilterBar(
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
             )
         }
+    }
     }
 
     sheetGroup?.let { group ->

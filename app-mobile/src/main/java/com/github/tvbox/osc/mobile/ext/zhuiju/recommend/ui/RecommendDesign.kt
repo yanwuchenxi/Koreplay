@@ -537,12 +537,14 @@ internal fun EmbyPurePosterCard(
             )
         }
         Spacer(Modifier.height(7.dp))
+        // 标题最长 3 行：横排/网格按最高卡撑高，海报 aspectRatio 按宽定高不被挤压
         Text(
             text = item.title,
             color = c.textPrimary,
             fontSize = if (tabletLandscape) 15.5.sp else 13.sp,
+            lineHeight = if (tabletLandscape) 20.sp else 17.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(2.dp))

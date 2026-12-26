@@ -24,6 +24,11 @@ public class PythonSpider extends Spider {
     PyObject app;
     PyObject pySpider;
     boolean loadSuccess = false;
+    private String loadError = "";
+
+    public String loadError() {
+        return loadError.isEmpty() ? "未知错误" : loadError;
+    }
     private String cachePath;
     private String name;
 
@@ -51,15 +56,28 @@ public class PythonSpider extends Spider {
 
     public void init(Context context, String url, String extend) {
         app = PythonLoader.getInstance().pyApp;
-        PyObject retValue = app.callAttr("downloadPlugin", cachePath, url);
-        Uri uri = Uri.parse(url);
-        String extInfo = extend;
-        if (extInfo == null || extInfo.length() == 0) extInfo = uri.getQueryParameter("extend");
-        if (null == extInfo) extInfo = "";
-        String path = retValue.toString();
-        Log.i("PyLoader", "echo-init path: " +path);
-        File file = new File(path);
-        if (file.exists()) {
+        String resolved = resolveSourceUrl(url);
+        try {
+            if (resolved.startsWith("builtin://")) {
+                // 内置脚本（db_reader 等）：不下载，ext 原样传给脚本 init
+                pySpider = app.callAttr("loadBuiltin", resolved.substring("builtin://".length()));
+                app.callAttr("init", pySpider, extend == null ? "" : extend);
+                loadSuccess = true;
+                return;
+            }
+            PyObject retValue = app.callAttr("downloadPlugin", cachePath, resolved);
+            Uri uri = Uri.parse(resolved);
+            String extInfo = extend;
+            if (extInfo == null || extInfo.length() == 0) extInfo = uri.getQueryParameter("extend");
+            if (null == extInfo) extInfo = "";
+            String path = retValue.toString();
+            Log.i("PyLoader", "echo-init path: " + path);
+            File file = new File(path);
+            if (!file.exists()) {
+                loadError = "源文件不存在: " + path;
+                PyToast.showCancelableToast(name + "下载插件失败");
+                return;
+            }
             pySpider = app.callAttr("loadFromDisk", path);
             try {
                 pySpider.put("siteKey", name);
@@ -69,13 +87,14 @@ public class PythonSpider extends Spider {
             List<PyObject> poList = app.callAttr("getDependence", pySpider).asList();
             for (PyObject po : poList) {
                 String api = po.toString();
-                Log.i("PyLoader", "echo-init api: " +api);
+                Log.i("PyLoader", "echo-init api: " + api);
                 String depUrl = PythonLoader.getInstance().getUrlByApi(api);
-                if (depUrl.isEmpty()) depUrl = resolveDependenceUrl(url, api);
+                if (depUrl.isEmpty()) depUrl = resolveDependenceUrl(resolved, api);
                 if (!depUrl.isEmpty()) {
-                    Log.i("PyLoader", "echo-init depUrl: " +depUrl);
-                    String tmpPath = app.callAttr("downloadPlugin", cachePath, depUrl).toString();
+                    Log.i("PyLoader", "echo-init depUrl: " + depUrl);
+                    String tmpPath = app.callAttr("downloadPlugin", cachePath, resolveSourceUrl(depUrl)).toString();
                     if (!new File(tmpPath).exists()) {
+                        loadError = "依赖源加载失败: " + api;
                         PyToast.showCancelableToast(api + "加载失败!");
                         return;
                     } else {
@@ -87,9 +106,26 @@ public class PythonSpider extends Spider {
             app.callAttr("init", pySpider, extInfo);
             loadSuccess = true;
             PyLog.d(name + ": 下載插件成功！");
-        } else {
-            PyToast.showCancelableToast(name + "下载插件失败");
+        } catch (Throwable th) {
+            loadError = th.getMessage() != null ? th.getMessage() : th.toString();
+            Log.e("PyLoader", "echo-init失败 " + name + " url=" + resolved + " : " + loadError);
         }
+    }
+
+    /** clan 本地地址转本机文件服务（实际端口）；相对路径由 ApiConfig 按配置目录解析，这里只兜底 clan */
+    static String resolveSourceUrl(String url) {
+        if (url == null) return "";
+        String u = url.trim();
+        if (u.startsWith("clan://localhost/")) {
+            return "http://127.0.0.1:" + com.github.catvod.Proxy.getPort() + "/file/"
+                    + u.substring("clan://localhost/".length());
+        }
+        if (u.startsWith("clan://")) {
+            String rest = u.substring("clan://".length());
+            int slash = rest.indexOf('/');
+            if (slash > 0) return "http://" + rest.substring(0, slash) + "/file/" + rest.substring(slash + 1);
+        }
+        return u;
     }
 
     private String resolveDependenceUrl(String baseUrl, String api) {
@@ -201,7 +237,16 @@ public class PythonSpider extends Spider {
     }
 
     public String replaceLocalUrl(String content) {
-        return content.replace("http://127.0.0.1:UndCover/proxy", PythonLoader.getInstance().localProxyUrl());
+        if (content == null) return "";
+        String proxy = PythonLoader.getInstance().localProxyUrl();
+        String out = content.replace("http://127.0.0.1:UndCover/proxy", proxy);
+        // 源写死 9978 时替换为实际端口（被占用顺延时封面/播放代理才不挂）
+        int port = com.github.catvod.Proxy.getPort();
+        if (port != 9978) {
+            out = out.replace("127.0.0.1:9978", "127.0.0.1:" + port)
+                     .replace("localhost:9978", "localhost:" + port);
+        }
+        return out;
     }
 
     /**
@@ -214,7 +259,7 @@ public class PythonSpider extends Spider {
         if (pySpider == null) return "{}";
         PyLog.nw("homeContent" + "-" + name, paramLog(filter));
         PyObject po = app.callAttr("homeContent", pySpider, filter);
-        String rsp = po.toString();
+        String rsp = replaceLocalUrl(po.toString());
         PyLog.nw("homeContent" + "-" + name, rsp);
         return rsp;
     }
@@ -227,7 +272,7 @@ public class PythonSpider extends Spider {
     public String homeVideoContent() {
         PyLog.nw("homeVideoContent" + "-" + name, "");
         PyObject po = app.callAttr("homeVideoContent", pySpider);
-        String rsp = po.toString();
+        String rsp = replaceLocalUrl(po.toString());
         PyLog.nw("homeVideoContent" + "-" + name, rsp);
         return rsp;
     }
@@ -244,7 +289,7 @@ public class PythonSpider extends Spider {
     public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend) {
         PyLog.nw("categoryContent" + "-" + name, paramLog(tid, pg, filter, map2json(extend).toString()));
         PyObject po = app.callAttr("categoryContent", pySpider, tid, pg, filter, map2json(extend).toString());
-        String rsp = po.toString();
+        String rsp = replaceLocalUrl(po.toString());
         PyLog.nw("categoryContent" + "-" + name, rsp);
         return rsp;
     }
@@ -258,7 +303,7 @@ public class PythonSpider extends Spider {
     public String detailContent(List<String> ids) {
         PyLog.nw("detailContent" + "-" + name, paramLog(list2json(ids).toString()));
         PyObject po = app.callAttr("detailContent", pySpider, list2json(ids).toString());
-        String rsp = po.toString();
+        String rsp = replaceLocalUrl(po.toString());
         PyLog.nw("detailContent" + "-" + name, rsp);
         return rsp;
     }
@@ -273,7 +318,7 @@ public class PythonSpider extends Spider {
     public String searchContent(String key, boolean quick) {
         PyLog.nw("searchContent" + "-" + name, paramLog(key, quick));
         PyObject po = app.callAttr("searchContent", pySpider, key, quick);
-        String rsp = po.toString();
+        String rsp = replaceLocalUrl(po.toString());
         PyLog.nw("searchContent" + "-" + name, rsp);
         return rsp;
     }

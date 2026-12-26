@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.lightGlass
+
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.layout.layoutId
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
@@ -25,6 +27,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -79,6 +84,7 @@ import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
+import com.github.tvbox.osc.mobile.ui.theme.isGlassUi
 import com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperCardBorder
 import kotlin.math.roundToInt
@@ -145,7 +151,13 @@ fun SettingsTopBar(
         Modifier
             .fillMaxWidth()
             .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
             .height(56.dp)
+            .then(
+                if (isGlassUi()) Modifier.lightGlass(
+                    RoundedCornerShape(28.dp), scheme.surfaceContainer, tintAlpha = 0.46f,
+                ) else Modifier,
+            )
             .padding(start = 4.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -230,8 +242,11 @@ fun SettingsPage(
     val maxWidth = if (wide) SettingsWideWidth else ReadableWidth
     // 有底部按钮时键盘高度由底部栏让出来，内容区再垫一次会把滚动区挤成 0
     val insets = if (bottomBar == null) Modifier.navigationBarsPadding().imePadding() else Modifier
-    Column(modifier.fillMaxSize().horizontalSafePadding()) {
-        SettingsTopBar(title = title, onBack = onBack, actions = actions)
+    // 真沉浸：顶栏悬浮 overlay，滚动内容铺满到状态栏/顶栏下透过，顶部留白放进滚动内容
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val contentTop = statusTop + 64.dp
+    Box(modifier.fillMaxSize().horizontalSafePadding()) {
+      Column(Modifier.fillMaxSize()) {
         when {
             wide && aside != null -> Row(
                 Modifier
@@ -246,7 +261,7 @@ fun SettingsPage(
                         .fillMaxHeight()
                         .then(insets)
                         .verticalScroll(rememberScrollState())
-                        .padding(top = 4.dp, bottom = 28.dp),
+                        .padding(top = contentTop + 4.dp, bottom = 28.dp),
                     content = aside,
                 )
                 Column(
@@ -255,7 +270,7 @@ fun SettingsPage(
                         .fillMaxHeight()
                         .then(insets)
                         .verticalScroll(rememberScrollState())
-                        .padding(bottom = 28.dp),
+                        .padding(top = contentTop, bottom = 28.dp),
                 ) {
                     if (intro != null) SettingsIntro(intro)
                     content()
@@ -267,7 +282,7 @@ fun SettingsPage(
                     .then(insets)
                     .verticalScroll(rememberScrollState())
                     .readableWidth(maxWidth)
-                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = contentTop, bottom = 28.dp),
             ) {
                 if (intro != null) SettingsIntro(intro)
                 val scope = this
@@ -279,7 +294,7 @@ fun SettingsPage(
                     .then(insets)
                     .verticalScroll(rememberScrollState())
                     .readableWidth(maxWidth)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = contentTop, bottom = 28.dp),
             ) {
                 if (intro != null) SettingsIntro(intro)
                 if (aside != null) aside()
@@ -295,6 +310,10 @@ fun SettingsPage(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) { bottomBar() }
         }
+      }
+      Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+          SettingsTopBar(title = title, onBack = onBack, actions = actions)
+      }
     }
 }
 
@@ -427,8 +446,7 @@ fun SettingsSurface(
     Column(
         modifier
             .fillMaxWidth()
-            .clip(GroupShape)
-            .background(scheme.surfaceContainer)
+            .lightGlass(GroupShape, scheme.surfaceContainer)
             .border(
                 if (selected) 1.5.dp else 1.dp,
                 if (selected) accent else settingsBorder(),
@@ -466,8 +484,7 @@ fun Modifier.settingsGroupItem(first: Boolean, last: Boolean): Modifier = compos
         bottomEnd = if (last) radius else 0.dp,
     )
     this
-        .clip(shape)
-        .background(scheme.surfaceContainer)
+        .lightGlass(shape, scheme.surfaceContainer)
         .drawWithContent {
             drawContent()
             if (border.alpha > 0f) {

@@ -69,4 +69,8 @@ fun ModernApiSheet(
 }
 
 private fun hostOf(url: String): String =
-    runCatching { android.net.Uri.parse(url).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: url.take(48)
+    if (com.github.tvbox.osc.mobile.ui.local.LocalConfig.isLocal(url)) {
+        com.github.tvbox.osc.mobile.ui.local.LocalConfig.display(url)
+    } else {
+        runCatching { android.net.Uri.parse(url).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: url.take(48)
+    }

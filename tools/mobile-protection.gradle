@@ -244,6 +244,8 @@ abstract class SealMobileApk extends DefaultTask {
     @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getResourceSymbolsFile()
     @InputDirectory @Optional @PathSensitive(PathSensitivity.RELATIVE) abstract DirectoryProperty getExtensionSources()
     @Internal abstract Property<Object> getTransformationRequest()
+    // Dev rounds may seal arm64-v8a plugins only (-PmobileAbis); empty = every ABI found.
+    @Input abstract ListProperty<String> getSealAbis()
 
     /** id → [title, description] from ext/<id>/plugin.properties; every ext package must have one. */
     Map<String, Map<String, String>> extensionInfo() {
@@ -275,6 +277,7 @@ abstract class SealMobileApk extends DefaultTask {
         if (path.startsWith('assets/nodejs/') || path ==~ /lib\/[^\/]+\/libnode(\.so|_bridge\.so|_runner\.so|_project_bridge\.so)/) return 'node'
         if (path.startsWith('assets/js/')) return 'quickjs'
         if (path ==~ /lib\/[^\/]+\/.*quickjs.*\.so/) return 'quickjs'
+        if (path ==~ /lib\/[^\/]+\/(libmpv|libmpvjni|libmpvcxx_shr|libmv[^\/]*|libmw[^\/]*)\.so/) return 'mpv'
         if (path ==~ /lib\/[^\/]+\/(libav[^\/]*|libsw[^\/]*|libffmpegJNI|librtmp-jni|libkoreDovi)\.so/) return 'media3'
         if (path ==~ /lib\/[^\/]+\/(libijk[^\/]*|libplayer)\.so/) return 'ijk'
         if (path == 'assets/koreplay/core.kpg') return 'host'
@@ -324,6 +327,7 @@ abstract class SealMobileApk extends DefaultTask {
         if (name.startsWith('androidx.media3.') || name.startsWith('xyz.doikki.videoplayer.exo.') ||
             name.startsWith('com.github.tvbox.osc.player.Exo')) return 'media3'
         if (name.startsWith('tv.danmaku.ijk.') || name.startsWith('xyz.doikki.videoplayer.ijk.') || name.startsWith('com.github.tvbox.osc.player.Ijk')) return 'ijk'
+        if (name.startsWith('dev.jdtech.mpv.') || name.startsWith('xyz.doikki.videoplayer.mpv.') || name.startsWith('com.github.tvbox.osc.player.Mpv')) return 'mpv'
         return 'host'
     }
 
@@ -712,6 +716,9 @@ name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
         if (versions.extensionApi == null) versions.extensionApi = seedVersions.extensionApi
         if (versions.extensions == null) versions.extensions = [:]
         (seedVersions.extensions ?: [:]).each { id, info -> if (!versions.extensions.containsKey(id)) versions.extensions[id] = info }
+        // New built-in plugins (e.g. mpv) are absent from the restored baseline state; seed them too.
+        if (versions.plugins == null) versions.plugins = [:]
+        (seedVersions.plugins ?: [:]).each { id, info -> if (!versions.plugins.containsKey(id)) versions.plugins[id] = info }
         def extensions = extensionInfo()
         extensions.keySet().each { id ->
             if (versions.plugins.containsKey(id)) throw new GradleException('Extension id ' + id + ' collides with a built-in plugin')
@@ -876,6 +883,7 @@ name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
                         if (abiMatch.find()) pluginAbis.add(abiMatch.group(1))
                     }
                 }
+                if (!sealAbis.get().isEmpty()) pluginAbis.retainAll(sealAbis.get())
                 if (pluginAbis.isEmpty()) throw new GradleException('No supported plugin ABIs were found')
                 // The guard library is the only component allowed to derive keys, so plugins are
                 // sealed against its exact bytes; swapping the guard makes every plugin unreadable.
@@ -1240,6 +1248,8 @@ androidComponents.onVariants(androidComponents.selector().withBuildType('release
             it.file('build-tools/' + android.buildToolsVersion + '/lib/apksigner.jar')
         })
         outputApks.set(layout.buildDirectory.dir('outputs/protected-apk/' + variant.name))
+        sealAbis.set((findProperty('mobileAbis') ?: '').toString().split(',')
+                .collect { it.trim() }.findAll { it })
     }
     def apkArtifact = project.plugins.getPlugin('com.android.application').class.classLoader
         .loadClass('com.android.build.api.artifact.SingleArtifact$APK').getField('INSTANCE').get(null)
@@ -1255,6 +1265,6 @@ androidComponents.onVariants(androidComponents.selector().withBuildType('release
     }
 }
 buildscript {
-    repositories { mavenCentral() }
+    repositories { maven { url = uri('file:///home/hatch/workspace/tools/local-maven') }; mavenCentral() }
     dependencies { classpath 'org.smali:dexlib2:2.5.2' }
 }

@@ -19,11 +19,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.MarkEmailUnread
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
@@ -46,8 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private const val ProjectUrl = "https://github.com/ingriddaleusag-dotcom/Koreplay"
-private const val SiteUrl = "https://ingriddaleusag-dotcom.github.io/Koreplay-site"
+private const val ProjectUrl = "https://github.com/yanwuchenxi/Koreplay"
+private const val MarketUrl = "https://yanwuchenxi.github.io/YanPlay-market/catalog.json"
 
 /*
  * 关于：应用图标 + 名字 + 版本做头图，下面是一组链接卡片（官网、源码）、开源协议卡片和两条提醒，
@@ -56,7 +54,6 @@ private const val SiteUrl = "https://ingriddaleusag-dotcom.github.io/Koreplay-si
 @Composable
 internal fun AboutDialog(
     version: String,
-    onOpenLetter: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -70,7 +67,7 @@ internal fun AboutDialog(
     SettingsFormDialog(
         icon = Icons.Rounded.Info,
         iconColor = SettingsTint.Blue,
-        title = "关于 Koreplay",
+        title = "关于 YanPlay",
         confirmText = "我知道了",
         dismissText = null,
         onConfirm = onDismiss,
@@ -84,13 +81,9 @@ internal fun AboutDialog(
                 .clip(RoundedCornerShape(18.dp))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
         ) {
-            AboutLinkRow(Icons.Rounded.Public, SettingsTint.Teal, "官网主页", SiteUrl.removePrefix("https://")) { openLink(SiteUrl) }
+            AboutLinkRow(Icons.Rounded.Public, SettingsTint.Teal, "插件市场", MarketUrl.removePrefix("https://")) { openLink(MarketUrl) }
             SettingsDivider(start = 60.dp)
             AboutLinkRow(Icons.Rounded.Code, SettingsTint.Indigo, "项目主页", "源码、下载与更新日志") { openLink(ProjectUrl) }
-            if (onOpenLetter != null) {
-                SettingsDivider(start = 60.dp)
-                AboutLinkRow(Icons.Rounded.MarkEmailUnread, SettingsTint.Amber, "千星开源公开信", "重新拆封阅读致同行者的一封信", onOpenLetter)
-            }
         }
 
         // 开源协议
@@ -109,13 +102,8 @@ internal fun AboutDialog(
             icon = Icons.Rounded.VerifiedUser,
             tags = listOf("使用提醒"),
         )
-        SettingsFormHint(
-            "追更同步使用 Trakt 的账号与观看记录接口。Koreplay uses Trakt but is not endorsed or certified by Trakt.",
-            icon = Icons.Rounded.CloudSync,
-            tags = listOf("第三方服务"),
-        )
         Text(
-            "© 2026 劈卡",
+            "YanPlay · 基于 Koreplay 上游开源项目（AGPL-3.0）",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             textAlign = TextAlign.Center,
@@ -155,7 +143,7 @@ private fun AboutHero(version: String) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        Text("Koreplay", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
+        Text("YanPlay", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
         Spacer(Modifier.height(6.dp))
         Text(
             if (version.isBlank()) "开发版" else "版本 $version",

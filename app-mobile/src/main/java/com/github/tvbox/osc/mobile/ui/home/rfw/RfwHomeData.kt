@@ -262,8 +262,8 @@ object RfwHomeData {
             "gridGap" to gridGap,
             "gridColumns" to gridColumnsPoster.toLong(),
             "gridCardWidth" to gridCardWidth,
-            // 海报 2:3 + 下方两行字
-            "gridRatio" to gridCardWidth / (gridCardWidth * 1.5 + 46.0),
+            // 海报 2:3 + 标题最长 3 行 + 年份行（46 只够两行，海报会被 Expanded 挤扁）
+            "gridRatio" to gridCardWidth / (gridCardWidth * 1.5 + 86.0),
         )
 
         val selectedName = state.classes.firstOrNull { it.id == state.selectedTypeId }?.name.orEmpty()

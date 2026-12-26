@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -143,15 +144,17 @@ fun SettingsScreen(
     val twoColumns = layout.widthDp >= 720
     val settingsScroll = rememberScrollState()
     com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(settingsScroll)
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Column(
         Modifier
             .fillMaxSize()
-            .statusBarsPadding()
+            // 真沉浸：滚动视口铺满到状态栏下，顶部留白改放进滚动内容里，
+            // 滚动时卡片从状态栏下透过（根部 StatusBarScrim 保证图标可读）
             .tabContentPadding()
             .verticalScroll(settingsScroll)
             .padding(
                 start = 16.dp,
-                top = 8.dp,
+                top = statusTop + 8.dp,
                 end = 16.dp,
                 bottom = com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(
                     132.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),

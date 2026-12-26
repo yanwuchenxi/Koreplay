@@ -39,6 +39,7 @@ import com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import com.github.tvbox.osc.mobile.ui.theme.gradientStart
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
+import com.github.tvbox.osc.mobile.ui.theme.isLightTone
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperBackground
@@ -148,7 +149,7 @@ private fun DramaPalette.themed(): DramaPalette {
 internal val DramaVideoSheet = Color(0xFF17171B)
 
 @Composable
-private fun baseIsDark(): Boolean = (LocalWallpaperBaseScheme.current ?: MaterialTheme.colorScheme).background.isDarkTone()
+private fun baseIsDark(): Boolean = (LocalWallpaperBaseScheme.current ?: MaterialTheme.colorScheme).onSurface.isLightTone()
 
 /** Palette for page content; follows the wallpaper when one is active. */
 @Composable

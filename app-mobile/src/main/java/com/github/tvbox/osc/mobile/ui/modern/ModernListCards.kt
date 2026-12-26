@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.lightGlass
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -49,8 +51,7 @@ fun ModernListCard(item: VodItem, modifier: Modifier = Modifier, onClick: () -> 
             .fillMaxWidth()
             .padding(bottom = 10.dp)
             .modernClick(pressed = 0.98f, onLongClick = onLongClick, onClick = onClick)
-            .clip(themedShape(ModernTokens.CardRadius))
-            .background(palette.card)
+            .lightGlass(themedShape(ModernTokens.CardRadius), palette.card)
             .padding(10.dp),
     ) {
         ModernPoster(item.pic, item.name, Modifier.size(width = 78.dp, height = 104.dp).clip(themedShape(10.dp)))
@@ -79,8 +80,7 @@ fun ModernCompactCard(item: VodItem, modifier: Modifier = Modifier, onClick: () 
             .fillMaxWidth()
             .padding(bottom = 8.dp)
             .modernClick(pressed = 0.98f, onLongClick = onLongClick, onClick = onClick)
-            .clip(themedShape(14.dp))
-            .background(palette.card)
+            .lightGlass(themedShape(14.dp), palette.card)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -109,8 +109,7 @@ fun ModernTextCard(item: VodItem, modifier: Modifier = Modifier, onClick: () -> 
             .fillMaxWidth()
             .padding(bottom = 6.dp)
             .modernClick(pressed = 0.985f, onLongClick = onLongClick, onClick = onClick)
-            .clip(themedShape(12.dp))
-            .background(palette.card)
+            .lightGlass(themedShape(12.dp), palette.card)
             .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -27,7 +27,7 @@ class PublicDownloadCatalogTests(unittest.TestCase):
         }
         packages = prepare_site.required_packages(versions)
         self.assertEqual(packages, [
-            ("host", "all", "1.0.0", "Koreplay-mobile-universal-v1.0.0.apk", "host"),
+            ("host", "all", "1.0.0", "YanPlay-mobile-universal-v1.0.0.apk", "host"),
             ("python", "arm64-v8a", "1.2.0", "python-arm64-v8a-v1.2.0.koreplugin", "plugin"),
             ("python", "armeabi-v7a", "1.1.0", "python-armeabi-v7a-v1.1.0.koreplugin", "plugin"),
             ("zhuiju", "arm64-v8a", "1.0.0", "zhuiju-arm64-v8a-v1.0.0.koreplugin", "extension"),
@@ -136,9 +136,6 @@ class PublicDownloadCatalogTests(unittest.TestCase):
             (site / "downloads" / "private.apk").write_bytes(b"must stay private")
             (site / "privacy").mkdir()
             (site / "privacy" / "index.html").write_text("Privacy information", encoding="utf-8")
-            (site / "trakt" / "callback").mkdir(parents=True)
-            (site / "trakt" / "index.html").write_text("Trakt integration", encoding="utf-8")
-            (site / "trakt" / "callback" / "index.html").write_text("OAuth callback", encoding="utf-8")
 
             sync_site.sync("owner/site", site, "v1", str(bare))
             files = subprocess.check_output(["git", f"--git-dir={bare}", "ls-tree", "-r", "--name-only", "main"], text=True).splitlines()
@@ -146,8 +143,6 @@ class PublicDownloadCatalogTests(unittest.TestCase):
             self.assertIn("assets/icon.png", files)
             self.assertNotIn("themes/studio/index.js", files)
             self.assertIn("privacy/index.html", files)
-            self.assertIn("trakt/index.html", files)
-            self.assertIn("trakt/callback/index.html", files)
             self.assertNotIn("downloads/private.apk", files)
             (site / "data" / "latest.json").write_text(
                 '{"distribution":"restricted","packages":[{"url":"https://example.com/private.apk"}]}',

@@ -54,6 +54,7 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewItem
 import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewService
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
+import com.github.tvbox.osc.mobile.ui.theme.isLightTone
 import kotlinx.coroutines.launch
 
 /**
@@ -115,7 +116,7 @@ fun DoubanReviewDetailScreen(
     // BaseThemeOverlay 恢复原主题底色/文字，声明主题基调图标防止底页浅色声明踩踏
     BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
-    SystemBarIconClaim(lightIcons = scheme.background.isDarkTone())
+    SystemBarIconClaim(lightIcons = scheme.onSurface.isLightTone())
     Column(
         Modifier
             .fillMaxSize()

@@ -1,12 +1,6 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.data
 
 import android.util.Log
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktApi
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.traktKey
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuth
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAvailability
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktMedia
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail
 import com.github.tvbox.osc.mobile.tmdb.TmdbMatcher
@@ -31,11 +25,8 @@ import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 追更的 TMDB 资料：中文剧名、海报、剧照、每季集数与播出日期。
- * Trakt 只管「追了什么、看到哪、什么时候播」，叫什么、长什么样一律走这里（中文、走 TMDB 代理和缓存）。
- *
- * 同时负责 TMDB 排期兜底：Trakt 没连接，或 Trakt 日历这段时间没有这部剧（国产剧常见）时，
- * 用 TMDB 当季的逐集播出日期排进周历（只有日期，没有时刻）。
+ * 追更的 TMDB 资料：中文剧名、海报、剧照、每季集数与播出日期（中文、走 TMDB 代理和缓存）。
+ * 排期用 TMDB 当季的逐集播出日期排进周历（只有日期，没有时刻）。
  */
 object ZhuijuMeta {
 
@@ -94,57 +85,31 @@ object ZhuijuMeta {
     }
 
     /**
-     * 自动匹配追更的剧，以 Trakt 为准（Trakt 没收录的追不了）：
-     * 1. TMDB 匹配器（中文名准，和 TMDB 详情页同一套）依次试 [zhuijuTitleVariants] 的几个名字，找到后确认 Trakt 收录了；
-     * 2. 不行就直接搜 Trakt，中文名（或 Trakt 原名）和标题一致、年份对得上才自动认，否则交给用户手动搜。
-     * 连不上 Trakt 时按 TMDB 的结果走，不拦用户。
+     * 自动匹配追更的剧：TMDB 匹配器（中文名准，和 TMDB 详情页同一套）依次试
+     * [zhuijuTitleVariants] 的几个名字；不行就搜 TMDB，中文名（或原名）和标题一致、
+     * 年份对得上才自动认，否则交给用户手动搜。
      */
     suspend fun autoMatch(title: String, year: String?, isMovie: Boolean?): Pair<Int, Boolean>? {
-        if (title.isBlank()) return null
+        if (title.isBlank() || !available) return null
         val y = year?.trim()?.take(4)?.takeIf { it.length == 4 }
         val variants = zhuijuTitleVariants(title)
-        if (available) {
-            for ((index, name) in variants.withIndex()) {
-                var hit = runCatching { TmdbMatcher.match(name, y, isMovie) }.getOrNull()
-                if (hit == null && index == 0 && y != null) hit = runCatching { TmdbMatcher.match(name, null, isMovie) }.getOrNull()
-                if (hit == null) continue
-                when (TraktSync.availability(hit.id, hit.isMovie)) {
-                    TraktAvailability.Available, TraktAvailability.Unknown -> return hit.id to hit.isMovie
-                    TraktAvailability.Missing -> break
-                }
-            }
+        for ((index, name) in variants.withIndex()) {
+            var hit = runCatching { TmdbMatcher.match(name, y, isMovie) }.getOrNull()
+            if (hit == null && index == 0 && y != null) hit = runCatching { TmdbMatcher.match(name, null, isMovie) }.getOrNull()
+            if (hit != null) return hit.id to hit.isMovie
         }
         val wanted = variants.map { zhuijuNormalizeTitle(it) }.filter { it.isNotEmpty() }.toSet()
         for (name in variants.take(2)) {
-            val found = traktSearch(name, isMovie) ?: return null
-            val exact = found.filter { c -> zhuijuNormalizeTitle(c.title) in wanted || c.subtitle?.let { zhuijuNormalizeTitle(it) in wanted } == true }
+            val exact = tmdbSearch(name, isMovie).filter { c ->
+                zhuijuNormalizeTitle(c.title) in wanted || c.subtitle?.let { zhuijuNormalizeTitle(it) in wanted } == true
+            }
             val pick = exact.firstOrNull { y == null || it.year == y } ?: exact.singleOrNull()
             if (pick != null) return pick.tmdbId to pick.isMovie
         }
         return null
     }
 
-    /**
-     * 在 Trakt 上搜（只留带 tmdb id 的），剧名、海报、年份换成 TMDB 中文资料。连不上 Trakt 返回 null。
-     */
-    suspend fun traktSearch(query: String, isMovieHint: Boolean?): List<ZhuijuCandidate>? {
-        val text = query.trim()
-        if (text.isEmpty()) return emptyList()
-        val media = try {
-            TraktApi.search(text, isMovieHint)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Trakt 搜索失败 $text: ${e.message}")
-            return null
-        }
-        val list = media.filter { it.ids.tmdb != null }.distinctBy { (if (it.isMovie) "m" else "s") + it.ids.tmdb }.take(10)
-        list.forEach { TraktSync.markAvailable(it.ids.tmdb!!, it.isMovie) }
-        val gate = Semaphore(4)
-        return coroutineScope { list.map { m -> async { gate.withPermit { candidateOf(m) } } }.awaitAll() }
-    }
-
-    /** 连不上 Trakt 时的退路：直接搜 TMDB（选了 Trakt 没收录的，追更卡会提示不能追） */
+    /** 手动搜索：直接搜 TMDB */
     suspend fun tmdbSearch(query: String, isMovieHint: Boolean?): List<ZhuijuCandidate> {
         if (!available || query.isBlank()) return emptyList()
         val tvs = if (isMovieHint == true) emptyList() else runCatching { TmdbApi.searchTv(query).results }.getOrNull().orEmpty().map { it to false }
@@ -159,30 +124,6 @@ object ZhuijuMeta {
                 poster = TmdbApi.getImageUrl(item.posterPath, "w185"),
             )
         }
-    }
-
-    private suspend fun candidateOf(m: TraktMedia): ZhuijuCandidate {
-        val tmdb = m.ids.tmdb!!
-        var title = m.title
-        var poster = ""
-        var year = m.year?.toString().orEmpty()
-        if (available) {
-            runCatching {
-                if (m.isMovie) {
-                    val d = TmdbApi.getMovieDetail(tmdb)
-                    d.title?.takeIf { it.isNotBlank() }?.let { title = it }
-                    poster = TmdbApi.getImageUrl(d.posterPath, "w185")
-                    d.releaseDate?.take(4)?.takeIf { it.length == 4 }?.let { year = it }
-                } else {
-                    tv(tmdb)?.let { d ->
-                        d.name?.takeIf { it.isNotBlank() }?.let { title = it }
-                        poster = TmdbApi.getImageUrl(d.posterPath, "w185")
-                        d.firstAirDate?.take(4)?.takeIf { it.length == 4 }?.let { year = it }
-                    }
-                }
-            }.onFailure { if (it is CancellationException) throw it }
-        }
-        return ZhuijuCandidate(tmdb, m.isMovie, title, m.title.takeIf { it.isNotBlank() && it != title }, year, poster)
     }
 
     suspend fun resolveTmdb(title: String, year: String?, isMovie: Boolean?): Int? = autoMatch(title, year, isMovie)?.first
@@ -239,7 +180,7 @@ object ZhuijuMeta {
                 ZhuijuFollowStore.update(follow.key) { it.copy(metaFetchedAt = System.currentTimeMillis()) }
                 return
             }
-            val newKey = traktKey(id, follow.isMovie)
+            val newKey = zhuijuIdentityKey(id, follow.isMovie)
             ZhuijuFollowStore.rekey(follow.key, newKey, id.toString())
             follow = ZhuijuFollowStore.byKey(newKey) ?: return
         }
@@ -285,7 +226,7 @@ object ZhuijuMeta {
             ZhuijuSeasonProgress(number = s.seasonNumber, aired = aired, total = total)
         }
 
-        // 3. TMDB 排期兜底（只有日期）：本月初 / 7 天前 到 62 天后，和 Trakt 日历同一个范围
+        // 3. TMDB 排期（只有日期）：本月初 / 7 天前 到 62 天后
         val (windowStart, windowEnd) = zhuijuScheduleWindow(today)
         val tmdbAirs = episodesBySeason.flatMap { (seasonNumber, episodes) ->
             episodes.mapNotNull { e ->
@@ -306,10 +247,7 @@ object ZhuijuMeta {
         val platforms = if (follow.platforms.none { ZhuijuPlatforms.isStreaming(it.name) }) ZhuijuPlatforms.get(tmdb) else null
 
         ZhuijuFollowStore.update(follow.key) { item ->
-            val windowStartMs = windowStart.atStartOfDay(zone).toInstant().toEpochMilli()
-            val traktAirs = item.airs.filter { it.source == ZhuijuAiring.SOURCE_TRAKT && it.airsAt >= windowStartMs }
-            // 已连接 Trakt 且 Trakt 日历有这部剧：用 Trakt 的（带精确时刻）；否则用 TMDB 的
-            val airs = if (TraktAuth.isConnected) mergeZhuijuAirings(traktAirs, tmdbAirs) else tmdbAirs
+            val airs = tmdbAirs
             item.copy(
                 title = detail.name?.takeIf { it.isNotBlank() } ?: item.title,
                 poster = TmdbApi.getImageUrl(detail.posterPath, "w342").ifEmpty { item.poster },
@@ -328,7 +266,7 @@ object ZhuijuMeta {
     private fun parseDate(text: String): LocalDate? = runCatching { LocalDate.parse(text.take(10)) }.getOrNull()
 }
 
-/** 追更搜索结果：身份是 tmdb id（Trakt 和 TMDB 都认），[subtitle] 是 Trakt / TMDB 的原名 */
+/** 追更搜索结果：身份是 tmdb id，[subtitle] 是 TMDB 的原名 */
 data class ZhuijuCandidate(
     val tmdbId: Int,
     val isMovie: Boolean,

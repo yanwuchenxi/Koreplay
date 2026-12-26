@@ -157,6 +157,8 @@ data class RDecoration(
     val shadows: List<RShadow> = emptyList(),
     val circle: Boolean = false,
     val image: RDecorationImage? = null,
+    /** DIY 玻璃材质：null=跟随全局液态玻璃自动判断，true=强制玻璃，false=保持实色 */
+    val glass: Boolean? = null,
 ) {
     val padding: REdges get() = border?.dimensions ?: REdges.Zero
 
@@ -187,7 +189,7 @@ data class RDecoration(
         val shadows = if (shadows.size == o.shadows.size) {
             shadows.indices.map { shadows[it].lerp(o.shadows[it], t) }
         } else if (t < 0.5f) shadows else o.shadows
-        return RDecoration(color, gradient, corners, border, shadows, o.circle, o.image)
+        return RDecoration(color, gradient, corners, border, shadows, o.circle, o.image, if (t < 0.5f) glass else o.glass)
     }
 }
 
@@ -402,6 +404,7 @@ object RfwArgs {
                 shadows = shadows(map["boxShadow"]),
                 circle = map["shape"].s() == "circle",
                 image = decorationImage(map["image"]),
+                glass = map["glass"] as? Boolean,
             )
             "shape" -> {
                 val shape = map["shape"].m()
@@ -419,6 +422,7 @@ object RfwArgs {
                     shadows = shadows(map["shadows"]),
                     circle = shapeType == "circle",
                     image = decorationImage(map["image"]),
+                    glass = map["glass"] as? Boolean,
                 )
             }
             else -> null

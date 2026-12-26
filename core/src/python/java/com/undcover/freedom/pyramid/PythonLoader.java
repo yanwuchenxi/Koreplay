@@ -42,6 +42,7 @@ public class PythonLoader {
     private static PythonLoader sInstance;
     private Application app;
     private final HashMap<String, JSONObject> siteMap;
+    private volatile int spiderGeneration;
     Python pyInstance;
     PyObject pyApp;
     Python.Platform androidPlatform;
@@ -56,6 +57,31 @@ public class PythonLoader {
         }
         spiders.clear();
         siteMap.clear();
+    }
+
+    /**
+     * 长按刷新失效：销毁全部 py spider 实例、清 app.py 全局实例表、删源文件缓存。
+     * siteMap（配置依赖映射）保留；generation 防止刷新前在飞的 init 完成后再把旧实例塞回缓存。
+     */
+    public void invalidateSpiders() {
+        spiderGeneration++;
+        for (Spider spider : spiders.values()) {
+            try { spider.destroy(); } catch (Throwable ignored) {}
+        }
+        spiders.clear();
+        if (pyApp != null) {
+            try { pyApp.callAttr("clearSpiderInstances"); } catch (Throwable ignored) {}
+        }
+        if (cache != null && !cache.isEmpty()) deleteChildren(new File(cache));
+    }
+
+    private static void deleteChildren(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            if (file.isDirectory()) deleteChildren(file);
+            try { file.delete(); } catch (Throwable ignored) {}
+        }
     }
 
     public static PythonLoader getInstance() {
@@ -160,41 +186,39 @@ public class PythonLoader {
             return spiders.get(key);
         }
 
-        // 使用ExecutorService来管理线程
+        // init 可能联网解析域名（代理优先+直连兜底）叠加 Chaquopy 冷启动：
+        // 超时放宽到 90 秒；超时不中断，后台完成后再入缓存，下次进入直接命中
+        final int generation = spiderGeneration;
         ExecutorService executor = Executors.newSingleThreadExecutor();
-        Future<?> future = null;
+        PythonSpider sp = new PythonSpider(key, cache);
+        java.util.concurrent.CompletableFuture<String> task =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try {
+                        sp.init(app, url, ext);
+                        return sp.isLoadSuccess() ? "" : sp.loadError();
+                    } catch (Throwable th) {
+                        return th.getMessage() != null ? th.getMessage() : th.toString();
+                    }
+                }, executor);
+        task.whenComplete((error, th) -> {
+            if ((error == null || error.isEmpty()) && sp.isLoadSuccess() && generation == spiderGeneration) spiders.put(key, sp);
+            executor.shutdown();
+        });
         try {
-            PythonSpider sp = new PythonSpider(key, cache);
-
-            // 提交初始化任务
-            future = executor.submit(() -> {
-                try {
-                    sp.init(app, url, ext);
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-            });
-
-            // 等待线程完成，最多30秒
-            future.get(30, TimeUnit.SECONDS);
-
-            // 任务成功，缓存并返回
-            if (!sp.isLoadSuccess()) return new SpiderNull();
-            spiders.put(key, sp);
-            return sp;
+            String error = task.get(90, TimeUnit.SECONDS);
+            if (error == null || error.isEmpty()) {
+                if (generation == spiderGeneration) spiders.put(key, sp);
+                return sp;
+            }
+            PyLog.e("echo-init失败 " + key + ": " + error);
+            return new DiagnosticSpider(key, url, error);
         } catch (TimeoutException e) {
-            PyLog.e("echo-init方法执行超时");
-            // 超时了，不做中断，返回空的Spider
+            PyLog.e("echo-init方法执行超时(90s) " + key);
+            return new DiagnosticSpider(key, url, "init 超时（90 秒），后台仍在加载，稍后重新进入该源");
         } catch (ExecutionException | InterruptedException e) {
             PyLog.e("echo-init:ExecutionException|InterruptedException");
-        } finally {
-            // 关闭线程池
-            if (future != null && !future.isDone()) {
-                future.cancel(true);  // 取消任务
-            }
-            executor.shutdown();  // 关闭线程池
+            return new DiagnosticSpider(key, url, "init 异常: " + e.getMessage());
         }
-        return new SpiderNull();
     }
 
     public String localProxyUrl() {

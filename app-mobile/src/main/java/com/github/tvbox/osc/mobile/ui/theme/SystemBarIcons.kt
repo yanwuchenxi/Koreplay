@@ -104,5 +104,9 @@ internal fun SystemBarIconApplier(
     SideEffect { applyCurrent() }
 }
 
-/** 背景色明暗粗判：均亮 < 0.5 视为深色底（浅色图标） */
+/** 背景色明暗粗判：均亮 < 0.5 视为深色底（浅色图标）。注意全透明色 RGB 为黑会误判深色，
+ * 玻璃模式 scheme.background 就是透明的——判主题明暗改用 onSurface.isLightTone()。 */
 internal fun Color.isDarkTone(): Boolean = (red + green + blue) / 3f < 0.5f
+
+/** 前景色明暗粗判：onSurface 偏亮 = 深色主题（状态栏用浅色图标），反之浅色主题深色图标 */
+internal fun Color.isLightTone(): Boolean = (red + green + blue) / 3f >= 0.5f

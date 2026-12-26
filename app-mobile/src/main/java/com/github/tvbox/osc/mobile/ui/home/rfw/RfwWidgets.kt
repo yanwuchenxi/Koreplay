@@ -385,6 +385,8 @@ private val API_ENTRY_EVENTS = setOf("showApiConfigPicker", "showNativeAppBar")
 
 private fun apiLongPress(tap: RfwEvent?): RfwEvent? = when {
     tap == null -> null
+    // 站点胶囊（点按选站）：长按刷新当前站点数据，不误触切换
+    tap.name == "showSourcePicker" -> RfwEvent("refreshSite", emptyMap())
     tap.name in API_ENTRY_EVENTS -> RfwEvent("refreshApi", emptyMap())
     tap.name == RfwRuntime.BATCH -> {
         val list = tap.arguments["events"] as? List<*>

@@ -4,8 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 一集的播出。Trakt 日历给精确时刻（UTC 换算到本地）；TMDB 兜底只有日期，[timeKnown] 为 false，
- * [airsAt] 取本地当天 0 点。
+ * 一集的播出。TMDB 排期只有日期，[timeKnown] 为 false，[airsAt] 取本地当天 0 点；
+ * 旧数据里带精确时刻的条目仍按原时刻显示。
  */
 data class ZhuijuAiring(
     val season: Int,
@@ -13,7 +13,7 @@ data class ZhuijuAiring(
     val airsAt: Long,
     val timeKnown: Boolean = true,
     val title: String? = null,
-    val source: String = SOURCE_TRAKT,
+    val source: String = SOURCE_TMDB,
 ) {
     /** S2 · E6 */
     val code: String get() = "S$season · E$number"
@@ -27,7 +27,6 @@ data class ZhuijuAiring(
         .put("t", title ?: "").put("src", source)
 
     companion object {
-        const val SOURCE_TRAKT = "trakt"
         const val SOURCE_TMDB = "tmdb"
 
         fun fromJson(json: JSONObject): ZhuijuAiring? {
@@ -39,15 +38,11 @@ data class ZhuijuAiring(
                 airsAt = at,
                 timeKnown = json.optBoolean("tk", true),
                 title = json.optString("t").takeIf { it.isNotBlank() && it != "null" },
-                source = json.optString("src", SOURCE_TRAKT),
+                source = json.optString("src", SOURCE_TMDB),
             )
         }
     }
 }
-
-/** Trakt wins for a matching episode, not for every other episode of the show. */
-internal fun mergeZhuijuAirings(trakt: List<ZhuijuAiring>, tmdb: List<ZhuijuAiring>): List<ZhuijuAiring> =
-    (trakt + tmdb).distinctBy { it.season to it.number }.sortedBy { it.airsAt }
 
 /** 播出平台（TMDB networks）：名字 + 台标 */
 data class ZhuijuPlatform(val name: String, val logo: String = "") {
@@ -84,8 +79,7 @@ data class ZhuijuSeasonProgress(
 }
 
 /**
- * 观看进度。连了 Trakt 时以 Trakt 为准（progress/watched），本机标记先生效再推上去；
- * 没连时完全在本机维护，已播集数来自 TMDB。特别篇（第 0 季）不计入进度。
+ * 观看进度，完全在本机维护，已播集数来自 TMDB。特别篇（第 0 季）不计入进度。
  */
 data class ZhuijuProgress(
     val seasons: List<ZhuijuSeasonProgress> = emptyList(),
@@ -229,7 +223,7 @@ fun zhuijuTitleVariants(raw: String): List<String> {
     return list.filter { it.isNotBlank() }.distinct().take(4)
 }
 
-/** Trakt / TMDB 的占位集名（Episode 16、第16集）不显示 */
+/** TMDB 的占位集名（Episode 16、第16集）不显示 */
 fun zhuijuEpisodeTitle(raw: String?): String? {
     val text = raw?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
     if (Regex("""^(Episode|Ep\.?|E)\s*\d+$""", RegexOption.IGNORE_CASE).matches(text)) return null

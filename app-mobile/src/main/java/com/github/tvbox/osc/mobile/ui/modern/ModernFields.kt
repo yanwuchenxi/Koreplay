@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import com.github.tvbox.osc.mobile.ui.theme.glass.lightGlass
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,8 +58,7 @@ fun ModernSearchField(
     Row(
         modifier
             .height(height)
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.fill)
+            .lightGlass(RoundedCornerShape(12.dp), palette.fill, tintAlpha = 0.40f)
             .padding(start = 10.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

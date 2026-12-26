@@ -33,7 +33,7 @@ import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val ratingTiles = mapOf("imdb" to 0, "trakt" to 1, "tmdb" to 2, "letterboxd" to 3, "tomatoes" to 4, "popcorn" to 5)
+private val ratingTiles = mapOf("imdb" to 0, "tmdb" to 2, "letterboxd" to 3, "tomatoes" to 4, "popcorn" to 5)
 
 private data class HeroRating(val source: String, val value: String, val suffix: String, val votes: String) {
     fun score(scale: Float): AnnotatedString = buildAnnotatedString {

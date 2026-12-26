@@ -388,10 +388,10 @@ public final class CapabilityBootstrap {
     }
 
     static boolean rejectOptionalPlayer(String id, Throwable cause) {
-        if (!"ijk".equals(id) || !(cause instanceof IOException || cause instanceof SecurityException || cause instanceof LinkageError)) return false;
+        if (!("ijk".equals(id) || "mpv".equals(id)) || !(cause instanceof IOException || cause instanceof SecurityException || cause instanceof LinkageError)) return false;
         String detail = cause.getMessage();
         pluginFailures.put(id, "IJK 准备失败：" + cause.getClass().getSimpleName() + (detail == null ? "" : "：" + detail));
-        android.util.Log.e("CapabilityBootstrap", "Rejected IJK during startup", cause);
+        android.util.Log.e("CapabilityBootstrap", "Rejected " + id + " during startup", cause);
         return true;
     }
 

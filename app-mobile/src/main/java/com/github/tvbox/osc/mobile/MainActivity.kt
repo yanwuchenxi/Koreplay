@@ -52,6 +52,7 @@ import com.github.tvbox.osc.mobile.plugins.manager.files.FileBrowserScreen
 import com.github.tvbox.osc.mobile.plugins.manager.files.FileBrowserViewModel
 import com.github.tvbox.osc.mobile.plugins.manager.files.BrowserFile
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.glass.AmbientGlassBackground
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 import com.github.tvbox.osc.mobile.ui.theme.isDark
 import com.github.tvbox.osc.base.App
@@ -227,10 +228,6 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             return
         }
         // Every cold launch checks the user-configured source; foreground resumes are throttled.
-        com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.init(this)
-        if (com.github.tvbox.osc.mobile.BuildConfig.DEBUG && intent?.getBooleanExtra("debug_skip_star_startup", false) == true) {
-            com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-        }
         pluginMarket.refresh()
         observeLegacyHomeUpdates()
         if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
@@ -260,7 +257,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         } else if (uiPlugin == null) {
             showFileBrowser()
         }
-        // 冷启动时被回调链接拉起（授权期间 App 被系统回收），扩展加载完再分发
+        // 冷启动时被回调链接拉起，扩展加载完再分发
         if (savedInstanceState == null) dispatchDeepLink(intent)
     }
 
@@ -278,14 +275,11 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         if (!importsScript) publishExternalPushIntent(intent)
     }
 
-    /** 已验证的 HTTPS 授权链接先转为内部路由，再交给登记了该 host 的扩展。 */
+    /** 应用 scheme 的回调链接交给登记了该 host 的扩展。 */
     private fun dispatchDeepLink(intent: Intent?): Boolean {
-        val raw = intent?.dataString ?: return false
+        val uri = intent?.data ?: return false
         if (intent.action != Intent.ACTION_VIEW) return false
-        val route = com.github.tvbox.osc.mobile.security.OAuthCallbackLinks.route(
-            raw, com.github.tvbox.osc.mobile.extension.deepLinkScheme(this),
-        ) ?: return false
-        val uri = Uri.parse(route)
+        if (!uri.scheme.equals(com.github.tvbox.osc.mobile.extension.deepLinkScheme(this), ignoreCase = true)) return false
         val handled = runCatching { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.dispatchDeepLink(uri) }
             .getOrDefault(false)
         if (!handled) android.util.Log.w("MainActivity", "no handler for deep link host=${uri.host}")
@@ -330,7 +324,10 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
             KoreplayTheme(config) {
-                PluginToolsContent()
+                Box(Modifier.fillMaxSize()) {
+                    AmbientGlassBackground(Modifier.fillMaxSize())
+                    PluginToolsContent()
+                }
             }
         }
     }
@@ -349,16 +346,8 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
             KoreplayTheme(config) {
-                val starState = com.github.tvbox.osc.mobile.plugins.rememberOpenSourceStarState()
-                com.github.tvbox.osc.mobile.plugins.OpenSourceStarStartupDialog(
-                    state = starState,
-                    onStar = {
-                        com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-                        com.github.tvbox.osc.mobile.plugins.openOpenSourceStarRepo(this@MainActivity)
-                    },
-                    onDismissOnce = { com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession() },
-                    onNeverRemind = { com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForever(this@MainActivity) },
-                )
+                Box(Modifier.fillMaxSize()) {
+                AmbientGlassBackground(Modifier.fillMaxSize())
                 Column(Modifier.fillMaxSize(), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
                 if (market.homeUpdates.isNotEmpty()) {
                     PluginUpdateNotice(
@@ -381,6 +370,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                     onOpenExtensions = ::openPluginManager,
                     onExit = ::finishFromUserBack,
                 )
+                }
                 }
                 }
             }

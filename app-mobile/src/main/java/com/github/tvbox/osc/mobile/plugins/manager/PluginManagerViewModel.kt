@@ -274,6 +274,7 @@ internal fun pluginTitle(id: String): String = when (id) {
     "quickjs" -> "QuickJS"
     "media3" -> "Exo / Media3"
     "ijk" -> "IJK"
+    "mpv" -> "MPV"
     else -> extensionTitles[id] ?: id
 }
 

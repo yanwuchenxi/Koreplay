@@ -132,10 +132,20 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
                 "经典：原有界面。切换即时生效。"
             },
         ) {
-            SettingsBlock(divider = false) {
+            SettingsBlock(divider = config.uiStyle == UiStyle.MODERN) {
                 SettingsChoices(UiStyle.entries.map { it to it.label }, config.uiStyle, { style ->
                     ThemeState.update { it.copy(uiStyle = style) }
                 })
+            }
+            if (config.uiStyle == UiStyle.MODERN) {
+                SettingsSwitchRow(
+                    title = "全界面液态玻璃",
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconColor = SettingsTint.Blue,
+                    subtitle = "顶栏/弹窗真折射，卡片轻量玻璃，状态栏沉浸；关掉恢复实色",
+                    checked = config.glassUi,
+                    onCheckedChange = { on -> ThemeState.update { it.copy().apply { glassUi = on } } },
+                )
             }
         }
 

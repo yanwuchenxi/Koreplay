@@ -121,7 +121,7 @@ private class EditHistory(initial: TextFieldValue) {
 
 private val SNIPPETS = listOf(
     "Container" to "Container(\n  padding: [ 12.0, 8.0 ],\n  decoration: { type: \"box\", color: 0xFF1E2430, borderRadius: [ { x: 12.0 } ] },\n  child: SizedBoxShrink(),\n)",
-    "Text" to "Text(text: args.item.name, maxLines: 1, overflow: \"ellipsis\", style: { color: 0xFFFFFFFF, fontSize: 14.0, fontWeight: \"w600\" })",
+    "Text" to "Text(text: args.item.name, maxLines: 3, overflow: \"ellipsis\", style: { color: 0xFFFFFFFF, fontSize: 14.0, fontWeight: \"w600\" })",
     "海报图" to "ClipRRect(borderRadius: [ { x: 10.0 } ], child: T4Image(url: args.item.pic))",
     "点击事件" to "GestureDetector(\n  onTap: event \"openItem\" { index: args.item.index },\n  onLongPress: event \"longPressItem\" { index: args.item.index },\n  child: SizedBoxShrink(),\n)",
     "分类胶囊" to "GestureDetector(onTap: event \"selectType\" { typeId: args.item.typeId }, child: Text(text: args.item.typeName))",

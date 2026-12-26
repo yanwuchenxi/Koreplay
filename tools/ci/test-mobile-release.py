@@ -14,7 +14,7 @@ spec.loader.exec_module(mobile_release)
 
 class MobileReleaseVersionTests(unittest.TestCase):
     def test_artifact_file_names_include_semantic_version(self):
-        self.assertEqual(mobile_release.host_filename("1.0.0"), "Koreplay-mobile-universal-v1.0.0.apk")
+        self.assertEqual(mobile_release.host_filename("1.0.0"), "YanPlay-mobile-universal-v1.0.0.apk")
         self.assertEqual(mobile_release.plugin_filename("media3", "armeabi-v7a", "1.0.0"),
                          "media3-armeabi-v7a-v1.0.0.koreplugin")
 
@@ -63,6 +63,48 @@ class MobileReleaseVersionTests(unittest.TestCase):
         self.assertEqual(result["versions"], self.current)
         self.assertFalse(result["requiresRebuild"])
         self.assertEqual(result["changedPlugins"], [])
+
+    def preplanned_with(self, identity, abi):
+        preplanned = copy.deepcopy(self.current)
+        preplanned["plugins"][identity]["versions"][abi] = "1.0.1"
+        return preplanned
+
+    def test_preplanned_hit_needs_no_rebuild(self):
+        candidate = copy.deepcopy(self.plugins)
+        candidate["ui/arm64-v8a"]["fingerprint"] = "changed"
+        result = mobile_release.calculate_plan(
+            self.current, self.baseline, "host-a", candidate, "host.apk",
+            preplanned=self.preplanned_with("ui", "arm64-v8a"))
+        self.assertFalse(result["requiresRebuild"])
+        self.assertEqual(result["changedPlugins"], ["ui/arm64-v8a"])
+        self.assertEqual(result["versions"]["plugins"]["ui"]["versions"]["arm64-v8a"], "1.0.1")
+
+    def test_preplanned_overprediction_publishes_bump_without_rebuild(self):
+        result = mobile_release.calculate_plan(
+            self.current, self.baseline, "host-a", self.plugins, "host.apk",
+            preplanned=self.preplanned_with("ui", "arm64-v8a"))
+        self.assertFalse(result["requiresRebuild"])
+        self.assertEqual(result["changedPlugins"], ["ui/arm64-v8a"])
+
+    def test_preplanned_miss_requires_rebuild(self):
+        candidate = copy.deepcopy(self.plugins)
+        candidate["python/arm64-v8a"]["fingerprint"] = "changed"
+        result = mobile_release.calculate_plan(
+            self.current, self.baseline, "host-a", candidate, "host.apk",
+            preplanned=self.preplanned_with("ui", "arm64-v8a"))
+        self.assertTrue(result["requiresRebuild"])
+        self.assertEqual(sorted(result["changedPlugins"]), ["python/arm64-v8a", "ui/arm64-v8a"])
+        self.assertEqual(result["versions"]["plugins"]["python"]["versions"]["arm64-v8a"], "1.0.1")
+
+    def test_preplanned_host_bump_without_content_change(self):
+        preplanned = copy.deepcopy(self.current)
+        preplanned["hostVersion"] = "1.0.1"
+        result = mobile_release.calculate_plan(
+            self.current, self.baseline, "host-a", self.plugins, "host.apk",
+            preplanned=preplanned)
+        self.assertFalse(result["requiresRebuild"])
+        self.assertTrue(result["hostChanged"])
+        self.assertEqual(result["versions"]["hostVersion"], "1.0.1")
 
     def test_host_fingerprint_ignores_plugin_owned_files(self):
         base = {

@@ -430,7 +430,7 @@ def restore(client, root, dist, published, with_host=False):
             manifest = validate_package(path, package)
             requires_content_digests |= manifest.get("contentSha256") is None
         if with_host:
-            name = f"Koreplay-mobile-universal-v{payload['versions']['hostVersion']}.apk"
+            name = f"YanPlay-mobile-universal-v{payload['versions']['hostVersion']}.apk"
             host = next((a for a in selected["assets"] if a["name"] == name), None)
             if host is None:
                 history = [r for r in releases if release_time(r) <= release_time(selected)]

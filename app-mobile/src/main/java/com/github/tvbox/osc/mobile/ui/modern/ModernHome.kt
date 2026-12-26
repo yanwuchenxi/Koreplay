@@ -71,47 +71,17 @@ fun ModernHomeScreen(
     val haptic = LocalHapticFeedback.current
     var showSites by remember { mutableStateOf(false) }
     var showCategories by remember { mutableStateOf(false) }
-    var showHeader by remember { mutableStateOf(true) }
     var scrolled by remember { mutableStateOf(false) }
     val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
-    val headerArea by animateDpAsState(
-        if (showHeader) HeaderHeight else 0.dp,
-        tween(240, easing = FastOutSlowInEasing),
-        label = "modernHeader",
-    )
 
-    Column(
+    // 顶栏+分类行 sticky 悬浮固定：内容全屏滚动、从玻璃栏下透过，不再下滑收起
+    Box(
         Modifier
             .fillMaxSize()
             .background(palette.canvas)
-            // 横屏让出左侧导航栏与挖孔
             .tabContentPadding(ignoreVisibility = true),
     ) {
-        // 状态栏单独占位：头部收起时整块滑进这一条下面并淡出，不会和状态栏图标叠在一起
-        Spacer(Modifier.fillMaxWidth().height(statusTop))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(headerArea)
-                .clipToBounds()
-                .graphicsLayer { alpha = (headerArea / HeaderHeight).coerceIn(0f, 1f) },
-        ) {
-            Box(Modifier.align(Alignment.BottomCenter)) {
-                ModernHomeHeader(
-                    sourceName = state.sourceName,
-                    logoUrl = state.apiLogo,
-                    onLogoClick = onOpenApi,
-                    onLogoLongClick = onRefreshApi,
-                    onTitleClick = { showSites = true },
-                    onSearch = onSearch,
-                    onPush = onPush,
-                    onHistory = onHistory,
-                    onFavorite = onFavorite,
-                    height = HeaderHeight,
-                )
-            }
-        }
-        val body = Modifier.fillMaxWidth().weight(1f)
+        val body = Modifier.fillMaxSize()
         when (state.phase) {
             LoadPhase.Loading -> HomeSkeleton(body, withCategories = true)
 
@@ -161,38 +131,24 @@ fun ModernHomeScreen(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onItemLongPress(item)
                 },
-                onScroll = { atTop, delta ->
-                    scrolled = !atTop
-                    if (delta > 5) showHeader = false else if (delta < -5) showHeader = true
-                },
+                onScroll = { atTop, _ -> scrolled = !atTop },
             )
         }
-    }
 
-    if (showSites) {
-        ModernSiteSheet(
-            sites = state.sites,
-            activeKey = state.sourceKey,
-            canManage = state.canManageSites,
-            onPick = { key ->
-                showSites = false
-                onSwitchSite(key)
-            },
-            onReorder = onReorderSites,
-            onPin = onPinSite,
-            onDelete = { key -> onDeleteSite(key) { showSites = false } },
-            onDismiss = { showSites = false },
-        )
-    }
-    if (showCategories) {
-        ModernCategorySheet(
-            classes = state.classes,
-            selectedTypeId = state.selectedTypeId,
-            onPick = { typeId ->
-                showCategories = false
-                if (typeId != state.selectedTypeId) onSelectCategory(typeId)
-            },
-            onDismiss = { showCategories = false },
-        )
+        Column(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.fillMaxWidth().height(statusTop))
+            ModernHomeHeader(
+                sourceName = state.sourceName,
+                logoUrl = state.apiLogo,
+                onLogoClick = onOpenApi,
+                onLogoLongClick = onRefreshApi,
+                onTitleClick = { showSites = true },
+                onSearch = onSearch,
+                onPush = onPush,
+                onHistory = onHistory,
+                onFavorite = onFavorite,
+                height = HeaderHeight,
+            )
+        }
     }
 }

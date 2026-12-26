@@ -1,8 +1,8 @@
 {
-  "release": "v1.6.0-build.13",
-  "version": "1.0.12",
+  "release": "yanplay-1.1.1",
+  "version": "1.1.1",
   "sha256": {
-    "arm64-v8a": "79a8a82fcdc95c7f48995c40057405c67db74db0e4088794376bb370e117d868",
-    "armeabi-v7a": "18a5b88145ff43274e0f674aba5fd2ab7c48e28bd98f754a7c8b02aea1e86cfc"
+    "arm64-v8a": "0f8370fe6d23fa1f6589287d8b4b387ed3b8878e272b58a1480097f0b75deb7f",
+    "armeabi-v7a": "191d24a48c0df359743b36d29d442cb376ea7761896a27036ad4d86c4c4c6bd0"
   }
 }

@@ -50,6 +50,8 @@ enum class UiStyle(val label: String) {
     MODERN("现代"),
 }
 
+internal object GlassUiHolder { @Volatile var value: Boolean = true }
+
 /** 主题与外观的全部设置 */
 data class ThemeConfig(
     val uiStyle: UiStyle = UiStyle.CLASSIC,
@@ -77,6 +79,14 @@ data class ThemeConfig(
     /** 最近用过的自定义颜色，新的在前 */
     val customColors: List<Int> = emptyList(),
 ) {
+    /**
+     * 全界面液态玻璃（仅 MODERN 生效）。不进构造器：ThemeConfig 在 host 分区，
+     * 新增构造参数会改变 copy$default 签名，破坏已发布 UI 1.0.0 的二进制兼容。
+     */
+    var glassUi: Boolean
+        get() = GlassUiHolder.value
+        set(value) { GlassUiHolder.value = value }
+
     companion object {
         val DETAIL_TITLE_SIZE_RANGE = 12..36
         val ITEM_SPACING_RANGE = 0..32
@@ -218,6 +228,7 @@ internal object ThemeCodec {
         val c = normalizeTheme(config)
         addProperty("v", 2)
         addProperty("uiStyle", c.uiStyle.name)
+        addProperty("glassUi", c.glassUi)
         addProperty("mode", c.mode.name)
         addProperty("accent", c.accent.toHexColor())
         addProperty("dynamicColor", c.dynamicColor)
@@ -246,6 +257,7 @@ internal object ThemeCodec {
         val style = o.enumOf("uiStyle", d.uiStyle)
         val navLabels = o.bool("navLabels", d.navLabels)
         val legacyNavigation = legacyNavigationConfig(style, navLabels)
+        GlassUiHolder.value = o.bool("glassUi", true)
         normalizeTheme(ThemeConfig(
             uiStyle = style,
             mode = o.enumOf("mode", d.mode),

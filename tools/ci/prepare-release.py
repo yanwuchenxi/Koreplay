@@ -14,7 +14,7 @@ _spec.loader.exec_module(verification)
 
 FLAVOR = "universal"
 ABIS = ["arm64-v8a", "armeabi-v7a"]
-PLUGINS = {"ui", "java", "python", "quickjs", "node", "media3", "ijk"}
+PLUGINS = {"ui", "java", "python", "quickjs", "node", "media3", "ijk", "mpv"}
 
 
 def require(condition, message):
@@ -60,7 +60,7 @@ def main():
     top_files = [path for path in files if path.parent == dist]
     apk_files = [path for path in top_files if path.suffix.lower() == ".apk"]
     report_files = [path for path in top_files if path.name.lower().endswith(".apk.json")]
-    filename = f"Koreplay-mobile-{FLAVOR}-{tag}.apk"
+    filename = f"YanPlay-mobile-{FLAVOR}-{tag}.apk"
     require([path.name for path in apk_files] == [filename], "dist must contain exactly the universal host APK")
     require([path.name for path in report_files] == [f"{filename}.json"], "Universal APK validation report is missing")
 
@@ -81,7 +81,7 @@ def main():
         raise ValueError(f"Invalid APK validation report: {error}") from error
     require(isinstance(report, dict), "APK validation report must be a JSON object")
     require(report.get("file") == filename and report.get("flavor") == FLAVOR, "APK report does not describe the universal host")
-    require(report.get("application_id") == "com.koreplay.mobile", "Unexpected Android application ID")
+    require(report.get("application_id") == "com.yanwuchenxi.yanplay", "Unexpected Android application ID")
     require(report.get("commit") == commit, "APK report commit does not match GITHUB_SHA")
     require(report.get("abis") == ABIS, f"Universal APK must support both ARM ABIs: {ABIS}")
     expected_plugin_paths = sorted(path.relative_to(dist / "plugins").as_posix() for path in plugin_paths)

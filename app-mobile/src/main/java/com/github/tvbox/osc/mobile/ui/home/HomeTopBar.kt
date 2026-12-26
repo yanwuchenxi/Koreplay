@@ -67,13 +67,13 @@ fun HomeTopBar(
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val floatingPush by HomePushPreferences.floating.collectAsStateWithLifecycle()
+    com.github.tvbox.osc.mobile.ui.theme.glass.FloatingGlass(
+        modifier = Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(28.dp),
+        fallback = scheme.surface,
+    ) {
     Row(
-        Modifier
-            .fillMaxWidth()
-            .background(wallpaperSurface(scheme.surface))
-            .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
-            .height(TopBarHeight)
-            .padding(horizontal = 16.dp),
+        Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val hasLogo = logoUrl.isNotBlank()
@@ -173,6 +173,7 @@ fun HomeTopBar(
                 .clickable(onClick = onFavorite),
         )
         Spacer(Modifier.width(4.dp))
+    }
     }
 }
 

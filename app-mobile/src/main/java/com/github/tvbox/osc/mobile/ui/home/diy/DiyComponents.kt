@@ -522,7 +522,7 @@ fun DiyMultiPicker(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = scheme.surface,
+        containerColor = scheme.surfaceContainerHigh, // 玻璃模式半透明，经典实色
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = adaptiveSheetHeight(0.82f)).navigationBarsPadding()) {

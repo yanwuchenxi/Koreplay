@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material3.Button
@@ -74,6 +75,7 @@ enum class PlayerSheet {
     Audio,
     VideoTrack,
     Subtitle,
+    OnlineSubtitle,
     Url,
     Cast,
     DanmakuSearch,
@@ -191,7 +193,22 @@ internal fun PlayerSheets(
             visible = visible,
             onDismiss = onDismiss,
         ) {
-            SubtitleSheetContent(session = session, onDismiss = onDismiss)
+            SubtitleSheetContent(
+                session = session,
+                onOpenOnline = { onOpenSheet(PlayerSheet.OnlineSubtitle) },
+                onDismiss = onDismiss,
+            )
+        }
+
+        PlayerSheet.OnlineSubtitle -> PlayerPanel(
+            title = "在线搜索字幕",
+            subtitle = OnlineSubtitleSources.current().label,
+            anchorTop = sheetAnchorTop,
+            visible = visible,
+            onBack = { onOpenSheet(PlayerSheet.Subtitle) },
+            onDismiss = onDismiss,
+        ) {
+            OnlineSubtitleSheetContent(session = session, onDismiss = onDismiss)
         }
 
         PlayerSheet.Url -> PlayerPanel(
@@ -288,7 +305,7 @@ internal fun PlayerSheets(
         PlayerSheet.Engine -> PlayerPanel(
             title = "播放与解码", anchorTop = sheetAnchorTop, visible = visible, onDismiss = onDismiss,
         ) {
-            PlayerHelper.getPlayersInfo().filterKeys { it == 1 || it == 2 }.forEach { (type, name) ->
+            PlayerHelper.getPlayersInfo().filterKeys { it == 1 || it == 2 || it == 3 }.forEach { (type, name) ->
                 PanelRow(name, selected = session.engine == type) { session.updateEngine(type) }
             }
             if (session.engine == 2) {
@@ -415,11 +432,24 @@ private fun TrackPopover(
 /** 字幕面板内容（沿用旧结构） */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) {
+private fun SubtitleSheetContent(
+    session: PlayerSession,
+    onOpenOnline: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     PanelRow(title = "关闭字幕", selected = !session.subtitleOn) {
         session.showSubtitle(false)
         onDismiss()
     }
+    PanelDivider()
+    // 在线搜索入口常驻：无内挂字幕时也能从这里找
+    PanelRow(
+        title = "在线搜索字幕",
+        detail = session.onlineSubtitleName.ifBlank { OnlineSubtitleSources.current().label },
+        selected = session.subtitleOn && session.onlineSubtitleName.isNotBlank(),
+        icon = Icons.Rounded.Search,
+        onClick = onOpenOnline,
+    )
     PanelDivider()
     val tracks = session.tracks(TrackKind.Subtitle)
     val external = session.externalTextTracks
@@ -431,9 +461,9 @@ private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) 
         }
         if (index != external.lastIndex || tracks.isNotEmpty()) PanelDivider()
     }
-    if (tracks.isEmpty() && external.isEmpty()) {
+    if (tracks.isEmpty() && external.isEmpty() && session.onlineSubtitleName.isBlank()) {
         Text(
-            text = "这个视频没有内挂字幕",
+            text = "这个视频没有内挂字幕，可用上方在线搜索",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
@@ -441,6 +471,7 @@ private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) 
     } else {
         tracks.forEachIndexed { index, track ->
             PanelRow(title = track.label(), selected = track.selected && session.subtitleOn &&
+                session.onlineSubtitleName.isBlank() &&
                 external.none { it.url == session.externalSubtitleUrl }) {
                 session.selectTrack(TrackKind.Subtitle, track)
                 onDismiss()

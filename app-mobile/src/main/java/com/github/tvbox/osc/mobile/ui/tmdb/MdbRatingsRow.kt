@@ -41,7 +41,7 @@ private data class Mark(val name: String, val suffix: String, val tile: Int? = n
 // The positions correspond to the six marks shared with the portrait detail page.
 private val marks = mapOf(
     "douban" to Mark("豆瓣", "/10", DOUBAN_TILE, abbreviation = "豆"),
-    "imdb" to Mark("IMDb", "/10", 0), "trakt" to Mark("Trakt", "%", 1),
+    "imdb" to Mark("IMDb", "/10", 0),
     "tmdb" to Mark("TMDB", "%", 2), "letterboxd" to Mark("Letterboxd", "/5", 3),
     "tomatoes" to Mark("烂番茄影评人", "%", 4), "popcorn" to Mark("烂番茄观众", "%", 5),
     "metacritic" to Mark("Metacritic", "/100", abbreviation = "MC"),

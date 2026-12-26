@@ -54,7 +54,8 @@ fun ModernSheet(
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface,
+            // 玻璃模式 surface 已半透明，面板呈磨砂玻璃；经典模式实色
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             dragHandle = null,
             shape = RoundedCornerShape(topStart = ModernTokens.SheetRadius, topEnd = ModernTokens.SheetRadius),
             // 顶部 inset 会随面板上滑高度增减留白，高度与锚点互相触发导致无限跳动

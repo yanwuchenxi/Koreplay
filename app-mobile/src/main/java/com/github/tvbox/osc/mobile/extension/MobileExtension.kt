@@ -153,11 +153,20 @@ fun interface PlaybackListener {
     fun onProgress(progress: PlaybackProgress)
 }
 
+/**
+ * 播放地址拦截：解析出直链后、交给播放器前调用（如去广告插件清洗 m3u8）。
+ * 返回改写后的地址；返回 null 表示不处理，继续用原地址/下一个拦截器。
+ * 在 IO 线程调用，可做网络请求；抛异常视为不处理，不阻断播放。
+ */
+fun interface PlayUrlInterceptor {
+    suspend fun intercept(url: String, headers: Map<String, String>): String?
+}
+
 /** TMDB 影片没有关联站源时，优先在这个站源里搜索播放 */
 class PlaySourcePreference(val sourceKey: String, val sourceName: String)
 
 /**
- * 外部回调链接：`koreplay://<host>/...`（debug 包为 `koreplay-debug://`）。
+ * 外部回调链接：`yanplay://<host>/...`（debug 包为 `yanplay-debug://`）。
  * 外部浏览器授权、网页唤起 App 等场景用；本体收到后按 [host] 分给登记它的扩展。
  * [handle] 在主线程调用，返回 true 表示已处理；耗时工作自己切线程。
  */
@@ -166,9 +175,9 @@ class DeepLinkHandler(
     val handle: (android.net.Uri) -> Boolean,
 )
 
-/** 本体接收回调链接用的 scheme：正式包 koreplay，debug 包 koreplay-debug（两者可同时安装） */
+/** 本体接收回调链接用的 scheme：正式包 koreplay，debug 包 yanplay-debug（两者可同时安装） */
 fun deepLinkScheme(context: android.content.Context): String =
-    if (context.packageName.endsWith(".debug")) "koreplay-debug" else "koreplay"
+    if (context.packageName.endsWith(".debug")) "yanplay-debug" else "yanplay"
 
 /** 扩展登记的全部内容；界面插件按需读取 */
 class ExtensionRegistry {
@@ -178,6 +187,7 @@ class ExtensionRegistry {
     private val detail = ArrayList<DetailTab>()
     private val tmdb = ArrayList<TmdbAction>()
     private val playback = ArrayList<PlaybackListener>()
+    private val playUrlInterceptors = ArrayList<PlayUrlInterceptor>()
     private val playSources = ArrayList<() -> PlaySourcePreference?>()
     private val deepLinks = ArrayList<DeepLinkHandler>()
     private val starts = ArrayList<(android.content.Context) -> Unit>()
@@ -189,6 +199,18 @@ class ExtensionRegistry {
     fun detailTab(tab: DetailTab) { detail += tab }
     fun tmdbAction(action: TmdbAction) { tmdb += action }
     fun playbackListener(listener: PlaybackListener) { playback += listener }
+    fun playUrlInterceptor(interceptor: PlayUrlInterceptor) { playUrlInterceptors += interceptor }
+
+    /** 依次过播放地址拦截器，第一个返回非空改写地址的生效；全部不处理返回 null。 */
+    suspend fun interceptPlayUrl(url: String, headers: Map<String, String>): String? {
+        for (interceptor in playUrlInterceptors) {
+            val rewritten = runCatching { interceptor.intercept(url, headers) }
+                .onFailure { android.util.Log.e("ExtensionRegistry", "play url interceptor failed", it) }
+                .getOrNull()
+            if (!rewritten.isNullOrBlank() && rewritten != url) return rewritten
+        }
+        return null
+    }
     fun playSource(provider: () -> PlaySourcePreference?) { playSources += provider }
     fun doubanDataSource(source: DoubanDataSource) { doubanSources += source }
     val doubanDataSource: DoubanDataSource? get() = doubanSources.firstOrNull()
@@ -230,6 +252,7 @@ class ExtensionRegistry {
         detail += other.detail
         tmdb += other.tmdb
         playback += other.playback
+        playUrlInterceptors += other.playUrlInterceptors
         playSources += other.playSources
         deepLinks += other.deepLinks
         starts += other.starts

@@ -148,6 +148,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1146,7 +1147,8 @@ private fun FullscreenChrome(
                     Text(
                         text = title,
                         color = Color.White,
-                        fontSize = 16.sp,
+                        // 与隐藏控制栏时 OSD 标题同字号
+                        fontSize = session.osdFontSize.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.5).sp,
                         maxLines = 1,
@@ -1157,6 +1159,7 @@ private fun FullscreenChrome(
                         qualityBadge(session.videoSizeText),
                         if (abs(session.speed - 1f) > 0.001f) formatSpeedLabel(session.speed) else null,
                         episodeName.ifBlank { null },
+                        meta.ifBlank { null },
                     ).joinToString("  ·  ")
                     if (metaLine.isNotBlank()) {
                         Text(
@@ -1250,23 +1253,7 @@ private fun FullscreenChrome(
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // 左下角：有 TMDB 匹配时是「logo + 演员头像条」，
-                // 否则回退源站快照卡
-                val isPortraitFs = config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-                val previewMaxWidth = (config.screenWidthDp * (if (isPortraitFs) 0.42f else 0.34f))
-                    .coerceIn(120f, if (isPortraitFs) 280f else 420f).dp
-                if (tmdbLogoUrl.isNotEmpty() || tmdbCast.isNotEmpty()) {
-                    TmdbSnapshotRow(
-                        logoUrl = tmdbLogoUrl,
-                        title = tmdbTitle,
-                        cast = tmdbCast,
-                        compact = compact,
-                        maxWidth = previewMaxWidth,
-                        onOpenPerson = onOpenTmdbPerson,
-                    )
-                } else {
-                    DetailSnapshotCard(title = title, episode = episodeName, meta = meta)
-                }
+                // 标题/备注统一在顶部，底部只留操作 dock，不再重复快照卡
                 Spacer(Modifier.weight(1f))
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
@@ -2499,18 +2486,20 @@ private fun GestureLayer(
                         when (mode) {
                             1 -> {
                                 val total = session.duration.coerceAtLeast(1L)
-                                level = totalDrag.x / size.width
-                                level = level.coerceIn(
-                                    -startPosition.toFloat() / total,
-                                    1f - startPosition.toFloat() / total,
-                                )
-                                seekTarget = (startPosition + level * total).toLong()
+                                // 非线性映射：滑满屏宽 = 灵敏度封顶跨度（见 PlaybackPrefs.gestureSeekSpanMs），
+                                // 位移按 |f|^1.5 缩放，小幅滑动精细、大幅滑动加速
+                                val fraction = (totalDrag.x / size.width).coerceIn(-1f, 1f)
+                                val span = PlaybackPrefs.gestureSeekSpanMs(total)
+                                val delta = kotlin.math.sign(fraction) *
+                                    span * kotlin.math.abs(fraction).toDouble().pow(1.5)
+                                seekTarget = (startPosition + delta.toLong()).coerceIn(0L, total)
+                                level = seekTarget.toFloat() / total
                                 onSeekPreview(seekTarget)
                                 onHud(
                                     GestureHud(
                                         Icons.Rounded.PlayArrow,
                                         "${formatTime(startPosition)} → ${formatTime(seekTarget)}",
-                                        (startPosition + level * total) / total,
+                                        level,
                                     ),
                                 )
                             }

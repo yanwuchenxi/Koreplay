@@ -294,6 +294,11 @@ public class FileUtils {
         clearJsModuleCache();
     }
 
+    /** 长按刷新/强制刷新接口：清 JS 模块源文件缓存（远程 .js 的 7 天缓存），下次重新抓取。 */
+    public static void clearJsSourceCache() {
+        clearJsModuleCache();
+    }
+
     private static void clearJsModuleCache() {
         File externalCacheDir = new File(getExternalCachePath());
         File[] files = externalCacheDir.listFiles();

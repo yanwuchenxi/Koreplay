@@ -10,8 +10,6 @@ import com.github.tvbox.osc.data.AppDataManager
 import com.github.tvbox.osc.mobile.BuildConfig
 import com.github.tvbox.osc.mobile.ui.local.LocalConfigImporter
 import com.github.tvbox.osc.util.LocalConfigSources
-import com.orhanobut.hawk.DefaultHawkFacade
-import com.orhanobut.hawk.HawkBuilder
 import com.orhanobut.hawk.Hawk
 import java.io.File
 import java.io.IOException
@@ -164,11 +162,6 @@ object LocalBackupManager {
                         }
                     }
                     store.rebindPreferences()
-                    // A restored queue is historical, not a new instruction to mutate a real account.
-                    // Store the fence in the restored namespace. If this fails, roll everything back.
-                    if (backup.preferences["Hawk2"].orEmpty().keys.any { it.startsWith("trakt_") || it == "zhuiju_follows" } &&
-                        !DefaultHawkFacade(HawkBuilder(store.context)).put("trakt_reconcile_after_restore", true))
-                        throw IOException("无法保存 Trakt 恢复状态，正在还原原有数据")
                 }
                 completed = true
                 backup.summary
@@ -224,7 +217,7 @@ object LocalBackupManager {
                 extracted[name] = target
             }
         }
-        val manifest = JSONObject(extracted["manifest.json"]?.readText(Charsets.UTF_8) ?: throw IOException("不是有效的 Koreplay 备份文件"))
+        val manifest = JSONObject(extracted["manifest.json"]?.readText(Charsets.UTF_8) ?: throw IOException("不是有效的 YanPlay 备份文件"))
         if (manifest.getString("format") != FORMAT || manifest.getInt("version") != VERSION) throw IOException("备份格式或版本不受支持")
         if (manifest.getLong("createdAt") <= 0) throw IOException("备份时间无效")
         val snapshotFile = extracted["snapshot.json"] ?: throw IOException("备份缺少数据库和设置")

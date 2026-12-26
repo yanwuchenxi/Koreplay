@@ -23,7 +23,7 @@ const PLUGINS_META = {
   quickjs: { name: "QuickJS 运行时", kind: "runtime", desc: "轻量级 JavaScript 脚本接口运行环境" },
   python: { name: "Python 运行时", kind: "runtime", desc: "运行 Python 编写的自定义站源" },
   node: { name: "Node.js 运行时", kind: "runtime", desc: "支持 index.js.md5 接口与本地 Node 项目" },
-  zhuiju: { name: "追剧扩展", kind: "extension", desc: "推荐、追更周历、剧评与 Trakt 双向同步" },
+  zhuiju: { name: "追剧扩展", kind: "extension", desc: "推荐、追更周历与剧评，追更保存在本机" },
 };
 
 const GROUPS = [
@@ -439,13 +439,13 @@ function initOpticsCanvas() {
 }
 
 /* ==========================================================================
-   3. Experience Gallery (Real Screenshots + Isolated Interactive Trakt)
+   3. Experience Gallery (Real Screenshots + Isolated Interactive Zhuiju)
    ========================================================================== */
 
 function initExperience() {
   const tabs = [...document.querySelectorAll("[data-exp]")];
   const phonePanel = document.getElementById("exp-phone-panel");
-  const traktPanel = document.getElementById("trakt");
+  const zhuijuPanel = document.getElementById("zhuiju");
   const subPills = document.getElementById("exp-sub-pills");
   const img = document.getElementById("exp-screen-img");
   const scrollBox = document.getElementById("exp-phone-scroll");
@@ -469,10 +469,10 @@ function initExperience() {
       b.setAttribute("aria-selected", String(on));
     });
 
-    const isTrakt = key === "trakt";
-    if (phonePanel) phonePanel.hidden = isTrakt;
-    if (traktPanel) traktPanel.hidden = !isTrakt;
-    if (isTrakt) return;
+    const isZhuiju = key === "zhuiju";
+    if (phonePanel) phonePanel.hidden = isZhuiju;
+    if (zhuijuPanel) zhuijuPanel.hidden = !isZhuiju;
+    if (isZhuiju) return;
 
     const list = EXP_GROUPS[key] || EXP_GROUPS.appearance;
     if (subPills) {
@@ -500,11 +500,11 @@ function initExperience() {
   tabs.forEach((btn) => btn.addEventListener("click", () => selectExp(btn.dataset.exp)));
   selectExp("appearance");
 
-  // Interactive Trakt Widget
-  const traktBtns = [...document.querySelectorAll("[data-trakt-view]")];
-  const weekView = document.getElementById("trakt-view-week");
-  const cardView = document.getElementById("trakt-view-card");
-  const statusEl = document.getElementById("trakt-status");
+  // Interactive Zhuiju Widget
+  const zhuijuBtns = [...document.querySelectorAll("[data-zhuiju-view]")];
+  const weekView = document.getElementById("zhuiju-view-week");
+  const cardView = document.getElementById("zhuiju-view-card");
+  const statusEl = document.getElementById("zhuiju-status");
 
   const now = new Date();
   const todayIdx = (now.getDay() + 6) % 7;
@@ -614,7 +614,7 @@ function initExperience() {
                 renderWeek();
               }
               renderCard();
-              pulse(`已同步 E${String(item.ep).padStart(2, "0")}`);
+              pulse(`已标记 E${String(item.ep).padStart(2, "0")}`);
             },
           },
           `E${String(item.ep).padStart(2, "0")}`,
@@ -623,9 +623,9 @@ function initExperience() {
     );
   }
 
-  function switchTraktView(view) {
-    traktBtns.forEach((b) => {
-      const on = b.dataset.traktView === view;
+  function switchZhuijuView(view) {
+    zhuijuBtns.forEach((b) => {
+      const on = b.dataset.zhuijuView === view;
       b.classList.toggle("is-active", on);
       b.setAttribute("aria-selected", String(on));
     });
@@ -633,15 +633,15 @@ function initExperience() {
     if (cardView) cardView.hidden = view !== "card";
   }
 
-  traktBtns.forEach((b) => b.addEventListener("click", () => switchTraktView(b.dataset.traktView)));
+  zhuijuBtns.forEach((b) => b.addEventListener("click", () => switchZhuijuView(b.dataset.zhuijuView)));
   renderWeek();
   renderCard();
 
-  // Preserve README deep links (?trakt=week / ?trakt=card)
-  const param = new URLSearchParams(location.search).get("trakt");
+  // Preserve README deep links (?zhuiju=week / ?zhuiju=card)
+  const param = new URLSearchParams(location.search).get("zhuiju");
   if (param === "week" || param === "card") {
-    selectExp("trakt");
-    switchTraktView(param);
+    selectExp("zhuiju");
+    switchZhuijuView(param);
     const expSec = document.getElementById("experience");
     revealIn(expSec);
     requestAnimationFrame(() => {

@@ -23,7 +23,7 @@ import subprocess
 
 INPUT_SCHEME = "player-inputs-v1"
 ABIS = ("arm64-v8a", "armeabi-v7a")
-PLAYERS = ("media3", "ijk")
+PLAYERS = ("media3", "ijk", "mpv")
 SOURCE = re.compile(r"(?:^|/)src/(?:main|media3|universal|release)/(?:java|kotlin)/.*\.(?:java|kt)$")
 PACKAGE = re.compile(r"\bpackage\s+([\w.]+)")
 IMPORT = re.compile(r"\bimport\s+(?:static\s+)?([\w$]+(?:\.[\w$]+)*(?:\.\*)?)")
@@ -112,6 +112,8 @@ def source_owner(package, name):
         return "media3"
     if qualified.startswith(("tv.danmaku.ijk.", "xyz.doikki.videoplayer.ijk.", "com.github.tvbox.osc.player.Ijk")):
         return "ijk"
+    if qualified.startswith(("dev.jdtech.mpv.", "xyz.doikki.videoplayer.mpv.", "com.github.tvbox.osc.player.Mpv")):
+        return "mpv"
     return None
 
 

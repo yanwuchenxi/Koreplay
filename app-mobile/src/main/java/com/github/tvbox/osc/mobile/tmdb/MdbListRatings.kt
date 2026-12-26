@@ -13,7 +13,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 internal object MdbListRatings {
-    private val scales = mapOf("imdb" to 10, "trakt" to 100, "tmdb" to 100, "letterboxd" to 5, "tomatoes" to 100, "popcorn" to 100)
+    private val scales = mapOf("imdb" to 10, "tmdb" to 100, "letterboxd" to 5, "tomatoes" to 100, "popcorn" to 100)
     private val client by lazy {
         OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).followRedirects(false).build()
     }

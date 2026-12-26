@@ -127,7 +127,18 @@ object MobilePlayResolver {
                 response.optString("click").ifBlank { parser.click }, timeoutMs, configuration, backend, allowInteractiveChallenge).copy(switchable = userJxList)
         }
         val format = mergeHeaders(resultHeaders(response), headers).filterKeys { it.equals("TVBox-Format", true) }
-        return resolved.copy(headers = mergeHeaders(format, resolved.headers))
+        val result = resolved.copy(headers = mergeHeaders(format, resolved.headers))
+        // 扩展插件播放地址拦截（如去广告清洗 m3u8）；仅正式后端、仅 http(s) m3u8 直链
+        if (backend === RuntimeBackend && result.url.startsWith("http") &&
+            result.url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+        ) {
+            val rewritten = runCatching {
+                com.github.tvbox.osc.mobile.extension.MobileExtensions.registry
+                    .interceptPlayUrl(result.url, result.headers)
+            }.getOrNull()
+            if (!rewritten.isNullOrBlank()) return result.copy(url = rewritten)
+        }
+        return result
     }
 
     /** 换解析：拿解析前的页面地址按指定去向重跑一遍；直连时只还原原始地址 */

@@ -65,6 +65,16 @@ public class AbsJson implements Serializable {
         public String vod_pic_screenshot; //: null
         public String vod_pic_slide; //: ""
         public String vod_pic_thumb; //: ""
+        /** 非标准源海报别名，vod_pic 为空时按序兜底（py/js/jar 源常见 pic/poster/cover） */
+        public String pic;
+        public String poster;
+        public String cover;
+        public String image;
+        public String img;
+        public String thumbnail;
+        public String vod_img;
+        public String vod_poster;
+        public String vod_cover;
         public String vod_play_from; //: "dbyun$$$dbm3u8"
         public String vod_play_note; //: "$$$"
         public String vod_play_server; //: "no$$$no"
@@ -148,7 +158,8 @@ public class AbsJson implements Serializable {
             video.name = vod_name;
             video.type = type_name;
             // video.dt = vod_play_from == null ? "" : vod_play_from.replace("$$$", ",");
-            video.pic = vod_pic;
+            video.pic = firstNonBlank(vod_pic, pic, poster, cover, image, img, thumbnail,
+                    vod_img, vod_poster, vod_cover, vod_pic_thumb, vod_pic_slide);
             video.lang = vod_lang;
             video.area = vod_area;
             try {

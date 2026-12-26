@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -83,6 +85,9 @@ private const val LOAD_MORE_AHEAD = 1
 /** 内容区左右边距 */
 private val ContentPadding = 16.dp
 
+/** 悬浮顶栏+分类行占高：列表首行让出这段，滚动时内容从玻璃栏下透过 */
+val LocalHomeListTopPadding = androidx.compose.runtime.compositionLocalOf { 8.dp }
+
 /** 网格/列表底部的留白，避开底部导航 */
 private val ListBottomPadding = 100.dp
 
@@ -106,6 +111,7 @@ fun HomeScreen(
     onCycleStyle: () -> Unit,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
+    onRefreshSite: () -> Unit = {},
     onSwitchSite: (String) -> Unit,
     onReorderSites: (List<String>) -> Unit = {},
     onPinSite: (String) -> Unit = {},
@@ -156,6 +162,7 @@ fun HomeScreen(
                 com.github.tvbox.osc.mobile.ui.home.rfw.RfwSkeleton.state(state)
             }
         } else state
+        var rfwSubPage by remember { mutableStateOf(false) }
         var rfwSites by remember { mutableStateOf(false) }
         var rfwCategories by remember { mutableStateOf(false) }
         var rfwFilterKey by remember { mutableStateOf<String?>(null) }
@@ -188,10 +195,16 @@ fun HomeScreen(
                 onHistory = onHistory,
                 onFavorite = onFavorite,
                 onEnsureSections = { if (!booting) onEnsureSections() },
-                onSubPage = onSubPageChanged,
+                onSubPage = { open -> rfwSubPage = open; onSubPageChanged(open) },
                 onRefreshApi = onRefreshApi,
+                onRefreshSite = { if (!booting) onRefreshSite() },
             ),
-            modifier = Modifier.fillMaxSize(),
+            // DIY 首页同样左右滑切分类；二级分类页打开/文件夹层里不切，横向行手势优先于本手势
+            modifier = Modifier.fillMaxSize().swipeToSwitchCategory(
+                themeState.classes, themeState.selectedTypeId,
+                { if (!booting) onSelectCategory(it) },
+                enabled = !rfwSubPage && !themeState.canGoBack,
+            ),
             options = com.github.tvbox.osc.mobile.ui.home.rfw.RfwHostOptions(
                 lockedStyle = rfwResolved?.first?.lockedStyle,
                 barIcons = rfwResolved?.first?.barIcons ?: com.github.tvbox.osc.mobile.ui.home.rfw.RfwBarIcons.Auto,
@@ -269,45 +282,16 @@ fun HomeScreen(
     val haptic = LocalHapticFeedback.current
     var showSites by remember { mutableStateOf(false) }
     var showCategories by remember { mutableStateOf(false) }
-    var showTopBar by remember { mutableStateOf(true) }
     val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
-    // 顶栏整块高度：展开是状态栏 + 56dp，收起只剩状态栏高度，和页签栏之间不留缝
-    val topAreaHeight by animateDpAsState(
-        targetValue = if (showTopBar) statusTop + TopBarHeight else statusTop,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "topArea",
-    )
 
-    Column(
+    // 顶栏+分类行 sticky 悬浮固定：内容全屏滚动、从玻璃栏下透过，不再下滑收起
+    Box(
         Modifier
             .fillMaxSize()
             .background(wallpaperSurface(scheme.surface))
-            // 横屏让出左侧导航栏与挖孔，背景仍铺满
             .tabContentPadding(ignoreVisibility = true),
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(topAreaHeight)
-                .clipToBounds(),
-        ) {
-            Box(Modifier.align(Alignment.BottomCenter)) {
-                HomeTopBar(
-                    sourceName = state.sourceName,
-                    logoUrl = state.apiLogo,
-                    onLogoClick = onOpenApi,
-                    onLogoLongClick = onRefreshApi,
-                    onTitleClick = { showSites = true },
-                    onSearch = onSearch,
-                    onPush = onPush,
-                    onHistory = onHistory,
-                    onFavorite = onFavorite,
-                )
-            }
-        }
-        val bodyModifier = Modifier
-            .fillMaxWidth()
-            .weight(1f)
+        val bodyModifier = Modifier.fillMaxSize()
         when (state.phase) {
             LoadPhase.Loading -> Box(bodyModifier, contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = scheme.primary)
@@ -349,10 +333,22 @@ fun HomeScreen(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onItemLongPress(item)
                 },
-                onScroll = { _, delta ->
-                    if (delta > 5) showTopBar = false
-                    else if (delta < -5) showTopBar = true
-                },
+                onScroll = { _, _ -> },
+            )
+        }
+
+        Column(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.fillMaxWidth().height(statusTop))
+            HomeTopBar(
+                sourceName = state.sourceName,
+                logoUrl = state.apiLogo,
+                onLogoClick = onOpenApi,
+                onLogoLongClick = onRefreshApi,
+                onTitleClick = { showSites = true },
+                onSearch = onSearch,
+                onPush = onPush,
+                onHistory = onHistory,
+                onFavorite = onFavorite,
             )
         }
     }
@@ -405,62 +401,41 @@ private fun HomeBody(
     onItemLongPress: (VodItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + TopBarHeight
+    var filterHeight by remember { mutableStateOf(0.dp) }
 
-    Column(modifier.padding(horizontal = ContentPadding)) {
-        CategoryBar(
-            classes = state.classes,
-            selectedTypeId = state.selectedTypeId,
-            displayStyle = state.displayStyle,
-            showFilters = state.showFilters,
-            hasFilters = state.filters.isNotEmpty(),
-            canGoBack = state.canGoBack,
-            onSelect = onSelectCategory,
-            onBack = onFolderBack,
-            onCycleStyle = onCycleStyle,
-            onToggleFilters = onToggleFilters,
-            onOpenPicker = onOpenCategories,
-        )
-        if (state.showFilters && state.filters.isNotEmpty()) {
-            FilterBar(
-                groups = state.filters,
-                selected = state.selectedFilters,
-                onSelect = onSelectFilter,
-            )
-        }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f),
+    Box(modifier) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalHomeListTopPadding provides (topInset + 50.dp + filterHeight + 8.dp),
         ) {
-            // 指示器至少转一会儿，结束后列表按行淡入：数据没变也看得出刷新过
             val refreshFeedback = rememberRefreshFeedback(state.refreshing)
+            val homeHaze = com.github.tvbox.osc.mobile.ui.theme.glass.LocalHazeState.current
             PullToRefreshBox(
                 isRefreshing = state.refreshing || refreshFeedback.holding,
                 onRefresh = onRefresh,
                 modifier = Modifier
                     .fillMaxSize()
-                    .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory),
+                    // 列表层 z=0 源：顶栏/分类胶囊是内容层 z=1 源的后代，Behind 只选更低 z，
+                    // 没有这层胶囊采不到任何像素（只有 tint，折射/磨砂全无）
+                    .then(if (homeHaze != null) Modifier.hazeSource(homeHaze, zIndex = 0f, key = com.github.tvbox.osc.mobile.ui.theme.glass.HazeHomeListKey) else Modifier)
+                    .padding(horizontal = ContentPadding)
+                    .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory, enabled = !state.canGoBack),
             ) {
                 androidx.compose.runtime.CompositionLocalProvider(LocalRefreshPulse provides refreshFeedback.pulse) {
                 when {
                     state.listPhase == LoadPhase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = scheme.primary)
                     }
-
                     state.listPhase == LoadPhase.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = state.listMessage.ifBlank { "加载失败" },
-                                color = scheme.onSurface,
-                            )
+                            Text(text = state.listMessage.ifBlank { "加载失败" }, color = scheme.onSurface)
                             TextButton(onClick = onRefresh) { Text("重试", color = scheme.primary) }
                         }
                     }
-
                     state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("暂无数据", color = scheme.onSurface)
                     }
-
                     else -> HomeItemList(
                         state = state,
                         onLoadMore = onLoadMore,
@@ -472,9 +447,36 @@ private fun HomeBody(
                 }
             }
         }
+        Column(Modifier.fillMaxWidth().padding(top = topInset, start = ContentPadding, end = ContentPadding)) {
+            CategoryBar(
+                classes = state.classes,
+                selectedTypeId = state.selectedTypeId,
+                displayStyle = state.displayStyle,
+                showFilters = state.showFilters,
+                hasFilters = state.filters.isNotEmpty(),
+                canGoBack = state.canGoBack,
+                onSelect = onSelectCategory,
+                onBack = onFolderBack,
+                onCycleStyle = onCycleStyle,
+                onToggleFilters = onToggleFilters,
+                onOpenPicker = onOpenCategories,
+            )
+            if (state.showFilters && state.filters.isNotEmpty()) {
+                Box(Modifier.onSizeChanged { filterHeight = with(density) { it.height.toDp() } }) {
+                    com.github.tvbox.osc.mobile.ui.theme.glass.FloatingGlass(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                        fallback = scheme.surface,
+                    ) {
+                        FilterBar(groups = state.filters, selected = state.selectedFilters, onSelect = onSelectFilter)
+                    }
+                }
+            } else if (filterHeight != 0.dp) {
+                filterHeight = 0.dp
+            }
+        }
     }
 }
-
 /** 列表本体：按站源/用户样式排版，滚动位移回报给顶栏收起逻辑（经典与现代首页共用） */
 @Composable
 internal fun HomeItemList(
@@ -608,7 +610,7 @@ private fun PosterGrid(
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
         // 现代首页外层不加左右边距，边距放进列表里，滚动时内容贴边更通透
-        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding, ignoreVisibility = true)),
+        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = LocalHomeListTopPadding.current, bottom = bottomNavClearance(ListBottomPadding, ignoreVisibility = true)),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 12.dp),
     ) {
@@ -653,7 +655,7 @@ private fun BannerGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding, ignoreVisibility = true)),
+        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = LocalHomeListTopPadding.current, bottom = bottomNavClearance(ListBottomPadding, ignoreVisibility = true)),
         horizontalArrangement = Arrangement.spacedBy(if (modern) 12.dp else 8.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 14.dp else 2.dp),
     ) {
@@ -691,7 +693,7 @@ private fun CardList(
             state = gridState,
             columns = GridCells.Fixed(columns),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding, ignoreVisibility = true)),
+            contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = LocalHomeListTopPadding.current, bottom = bottomNavClearance(ListBottomPadding, ignoreVisibility = true)),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             gridItemsIndexed(state.items, key = { _, it -> uniqueKeyOf(state.items, it) }) { index, item ->
@@ -799,30 +801,47 @@ private fun gridColumns(
     }
 }
 
-/** 左右快速滑动切换上下一个分类 */
+/**
+ * 首页内容区左右滑动切换相邻分类（经典/现代/DIY 共用）。
+ * detectHorizontalDragGestures 自带方向锁：纵向滚动网格、横向行（轮播/分类胶囊行）
+ * 先消费的手势不会误触；这里只认横向主导的拖动。
+ * 触发口径：位移过 64dp 或甩动速度过 250px/s，任一满足即切相邻分类；
+ * 选中态变化后分类胶囊行自动滚到中央（CategoryBar/ModernCategoryBar 居中逻辑；
+ * DIY 主题横向 ListView 由宿主识别 selectType 胶囊行同步滚动，见 RfwListView）。
+ */
 internal fun Modifier.swipeToSwitchCategory(
     classes: List<CategoryItem>,
     selectedTypeId: String,
     onSelect: (String) -> Unit,
-): Modifier = pointerInput(classes, selectedTypeId) {
-    val tracker = VelocityTracker()
-    detectHorizontalDragGestures(
-        onDragStart = { tracker.resetTracking() },
-        onHorizontalDrag = { change, _ ->
-            tracker.addPosition(change.uptimeMillis, change.position)
-        },
-        onDragEnd = {
-            val velocityX = tracker.calculateVelocity().x
-            val index = classes.indexOfFirst { it.id == selectedTypeId }
-            if (abs(velocityX) >= 200f && index >= 0) {
-                if (velocityX < 0f && index < classes.lastIndex) {
-                    onSelect(classes[index + 1].id)
-                } else if (velocityX > 0f && index > 0) {
-                    onSelect(classes[index - 1].id)
+    enabled: Boolean = true,
+): Modifier {
+    if (!enabled || classes.size < 2) return this
+    return pointerInput(classes, selectedTypeId) {
+        val tracker = VelocityTracker()
+        var totalX = 0f
+        val distanceThreshold = 64.dp.toPx()
+        detectHorizontalDragGestures(
+            onDragStart = {
+                tracker.resetTracking()
+                totalX = 0f
+            },
+            onHorizontalDrag = { change, dragAmount ->
+                tracker.addPosition(change.uptimeMillis, change.position)
+                totalX += dragAmount
+            },
+            onDragEnd = {
+                val velocityX = tracker.calculateVelocity().x
+                val index = classes.indexOfFirst { it.id == selectedTypeId }
+                if (index < 0) return@detectHorizontalDragGestures
+                val goNext = totalX <= -distanceThreshold || (totalX < 0 && velocityX <= -250f)
+                val goPrev = totalX >= distanceThreshold || (totalX > 0 && velocityX >= 250f)
+                when {
+                    goNext && index < classes.lastIndex -> onSelect(classes[index + 1].id)
+                    goPrev && index > 0 -> onSelect(classes[index - 1].id)
                 }
-            }
-        },
-    )
+            },
+        )
+    }
 }
 
 @Composable

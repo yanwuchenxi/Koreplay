@@ -59,6 +59,7 @@ private val defaultPluginDescriptions = mapOf(
     "quickjs" to "运行 JavaScript 爬虫",
     "media3" to "Exo / Media3 播放引擎",
     "ijk" to "IJK 播放引擎",
+    "mpv" to "MPV 播放引擎",
 )
 
 private val groupOrder = listOf("界面", "运行环境", "播放引擎", "扩展功能")
@@ -66,7 +67,7 @@ private val groupOrder = listOf("界面", "运行环境", "播放引擎", "扩�
 private fun pluginGroupOf(id: String): String = when (id) {
     "ui" -> "界面"
     "java", "python", "node", "quickjs" -> "运行环境"
-    "media3", "ijk" -> "播放引擎"
+    "media3", "ijk", "mpv" -> "播放引擎"
     else -> "扩展功能"
 }
 
@@ -177,7 +178,7 @@ internal fun PluginManagerScreen(
     }
     BackHandler(onBack = onBack)
 
-    Surface(Modifier.fillMaxSize(), color = colors.background) {
+    Surface(Modifier.fillMaxSize(), color = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor()) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             val landscape = maxWidth > maxHeight && maxWidth >= 600.dp
             val sidebarWidth = (maxWidth * 0.38f).coerceIn(276.dp, 356.dp)

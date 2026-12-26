@@ -72,6 +72,10 @@ class MobileApp : App() {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     override fun onClientCreate() {
+        // 播放流水镜像进运行日志（设置→日志与诊断），否则 MPV/EXO 事件只在诊断报告里
+        xyz.doikki.videoplayer.player.PlaybackEventLog.setSink { event ->
+            com.github.tvbox.osc.util.LOG.i("播放流水 $event")
+        }
         org.greenrobot.eventbus.EventBus.getDefault().register(this)
         // 本地配置包（clan://）、直播 py 爬虫和 do=py 播放地址都依赖 9978 这个本机服务
         runCatching { ControlManager.get().startServer() }
