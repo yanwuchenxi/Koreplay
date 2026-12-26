@@ -252,6 +252,8 @@ fun DetailScreen(
     playbackState: StateFlow<DetailUiState>? = null,
     /** 主壳传入全局会话；测试/嵌入式调用不传时沿用页面内会话。 */
     externalSession: PlayerSession? = null,
+    /** 详情页退场动画期间为 false，防止退场页抢回已交接给小窗的视频宿主 View。 */
+    surfaceActive: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -355,23 +357,23 @@ fun DetailScreen(
             }
         }
     }
-    // node 源的 danmuPush：详情页负责接手，播放器没起播时先留在服务端挂起
-    LaunchedEffect(showKey) {
-        kotlinx.coroutines.coroutineScope {
-            launch {
-                com.github.tvbox.osc.mobile.node.NodeUiEvents.danmuPushes.collect { url ->
-                    if (session.applyPushedDanmaku(url)) {
-                        com.github.tvbox.osc.mobile.node.NodeJsSpiderService.acknowledgeDanmuPush(url)
-                    }
-                }
-            }
-            kotlinx.coroutines.yield()
-            com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
-        }
-    }
-    // 主壳传了全局会话时由 MobileRoot 统一管理；测试/嵌入式调用没有传时，
+    // 主壳传了全局会话时由 MobileRoot / GlobalPlayerRuntime 统一管理；测试/嵌入式调用没有传时，
     // 保留原来的页面内会话逻辑，避免破坏已有回归测试。
     if (isLocalSession) {
+        // node 源的 danmuPush：本地会话由详情页负责接手，全局会话由 GlobalPlayerRuntime 接手
+        LaunchedEffect(showKey) {
+            kotlinx.coroutines.coroutineScope {
+                launch {
+                    com.github.tvbox.osc.mobile.node.NodeUiEvents.danmuPushes.collect { url ->
+                        if (session.applyPushedDanmaku(url)) {
+                            com.github.tvbox.osc.mobile.node.NodeJsSpiderService.acknowledgeDanmuPush(url)
+                        }
+                    }
+                }
+                kotlinx.coroutines.yield()
+                com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
+            }
+        }
         session.onHistoryProgress = progress@{ media, position, duration ->
             val latest = latestPlaybackState()
             val info = latest.info ?: return@progress
@@ -577,6 +579,7 @@ fun DetailScreen(
                 episodeMeta = state.episodeMeta,
                 manageBackgroundPlayback = isLocalSession,
                 manageLifecycle = isLocalSession,
+                surfaceActive = surfaceActive,
                 modifier = playerModifier,
             )
         }
@@ -890,6 +893,7 @@ fun DetailScreen(
             showDanmakuToggle = false,
             manageBackgroundPlayback = isLocalSession,
             manageLifecycle = isLocalSession,
+            surfaceActive = surfaceActive,
             modifier = when {
                 fullscreen || pip -> Modifier.fillMaxSize().zIndex(2f)
                 split -> Modifier

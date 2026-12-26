@@ -6,10 +6,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import com.github.tvbox.osc.mobile.data.DetailViewModel
 import com.github.tvbox.osc.mobile.data.PlayRequest
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 /**
- * Keeps the delivery-page playback controller alive outside the detail page.
+ * Keeps the detail-page playback controller alive outside the detail page.
  * The detail screen only renders controls now; session ownership, request
  * collection, auto-next, background playback and lifecycle all live here.
  */
@@ -78,6 +80,20 @@ internal fun GlobalPlayerRuntime(
             session.onEpisodePlaybackReady = null
             session.preloadStatusProvider = null
             session.onCompleted = null
+        }
+    }
+
+    LaunchedEffect(session, ownerKey) {
+        coroutineScope {
+            launch {
+                com.github.tvbox.osc.mobile.node.NodeUiEvents.danmuPushes.collect { url ->
+                    if (session.applyPushedDanmaku(url)) {
+                        com.github.tvbox.osc.mobile.node.NodeJsSpiderService.acknowledgeDanmuPush(url)
+                    }
+                }
+            }
+            yield()
+            com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
         }
     }
 

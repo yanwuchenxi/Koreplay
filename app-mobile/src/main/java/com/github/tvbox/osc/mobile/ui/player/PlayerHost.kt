@@ -224,6 +224,8 @@ fun PlayerHost(
     /** 主详情页的全局会话由 MobileRoot 统一管理后台播放与生命周期 */
     manageBackgroundPlayback: Boolean = true,
     manageLifecycle: Boolean = true,
+    /** 退场动画期间为 false，防止退场中的页面把共享的 session.host 从小窗抢回 */
+    surfaceActive: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val started = session.playState != VideoView.STATE_IDLE
@@ -314,12 +316,13 @@ fun PlayerHost(
         }
     }
 
-    // 起播自动全屏：每次新起播出画面后进一次；用户退出全屏后同一集不再拉回去
+    // 起播自动全屏：每次新起播出画面后进一次；用户退出全屏或从小窗展开回同一集不再拉回去
     val currentFullscreen by rememberUpdatedState(fullscreen)
-    var autoFullscreenToken by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(session.playToken, session.playState) {
-        if (session.playState != VideoView.STATE_PLAYING || autoFullscreenToken == session.playToken) return@LaunchedEffect
-        autoFullscreenToken = session.playToken
+    LaunchedEffect(session, session.playToken, session.playState) {
+        if (session.playState != VideoView.STATE_PLAYING || session.autoFullscreenConsumedToken == session.playToken) {
+            return@LaunchedEffect
+        }
+        session.autoFullscreenConsumedToken = session.playToken
         if (PlaybackPrefs.autoFullscreen && !currentFullscreen && !pip) onToggleFullscreen()
     }
 
@@ -386,7 +389,7 @@ fun PlayerHost(
                 nextLyric = if (session.subtitleOn) "" else session.nextLyric,
             )
         }
-        PlayerSurface(session, modifier = Modifier.fillMaxSize())
+        PlayerSurface(session, modifier = Modifier.fillMaxSize(), active = surfaceActive)
 
         GestureLayer(
             session = session,

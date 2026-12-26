@@ -9,11 +9,14 @@ import com.github.tvbox.osc.mobile.ui.navigation.SharedNavigationBar
 import com.github.tvbox.osc.mobile.ui.player.GlobalPlayerRuntime
 import com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession
 import com.github.tvbox.osc.mobile.ui.player.GlobalTmdbInline
+import com.github.tvbox.osc.mobile.ui.player.GlobalTmdbInlineRuntime
 import com.github.tvbox.osc.mobile.ui.player.LocalGlobalTmdbInline
+import com.github.tvbox.osc.mobile.ui.player.MiniPlayerBounds
 import com.github.tvbox.osc.mobile.ui.player.MiniPlayerDefaultLongSide
 import com.github.tvbox.osc.mobile.ui.player.MiniPlayerHost
 import com.github.tvbox.osc.mobile.ui.player.MiniPlayerMaxLongSide
 import com.github.tvbox.osc.mobile.ui.player.MiniPlayerMinLongSide
+import com.github.tvbox.osc.mobile.ui.player.PipController
 import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.mobile.ui.player.PlayerSession
 import com.github.tvbox.osc.mobile.ui.navigation.navigationBarHeight
@@ -277,33 +280,18 @@ fun MobileRoot() {
     val activity = remember(context) { context.findActivity() }
     val globalPlayer = remember { GlobalPlayerSession(context) }
     val tmdbInline = remember { GlobalTmdbInline(context) }
-    // The TMDB inline session that last aligned the mini to the inline slot.
-    var lastTmdbMiniSession by remember { mutableStateOf<PlayerSession?>(null) }
     // null = still at the default bottom-right rest position; once the user
     // drags the mini player this stores its absolute top-left position in px.
     var miniPosition by remember { mutableStateOf<Offset?>(null) }
     var miniPortrait by remember { mutableStateOf(false) }
     // null = 208dp default; a drag on the corner stores the long side in px.
     var miniLongSidePx by remember { mutableStateOf<Float?>(null) }
-    DisposableEffect(globalPlayer, tmdbInline) {
-        tmdbInline.onStarted = { globalPlayer.close() }
-        onDispose {
-            tmdbInline.onStarted = null
-            globalPlayer.close()
-            tmdbInline.close()
-        }
-    }
     val marketState = (activity as? MainActivity)?.pluginMarketState?.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val backupActions = com.github.tvbox.osc.mobile.ui.settings.rememberBackupActions()
     val navigationConfig = LocalThemeConfig.current.navigation
 
     var page by remember { mutableStateOf(Page.Tabs) }
-    LaunchedEffect(PlaybackPrefs.crossAreaMini, page, globalPlayer.session) {
-        if (!PlaybackPrefs.crossAreaMini && page != Page.Detail && globalPlayer.session != null) {
-            globalPlayer.close()
-        }
-    }
     // 每页的 rememberSaveable 状态（列表滚动位置等）：切换 page 后是否保留记忆。
     // 页面用 when(page) 手写栈，返回上一级时 composable 会离开组合再重建，
     // 没有这个 holder 的话上一页的 rememberLazyListState / rememberScrollState 全部丢失、回到顶部。
@@ -356,9 +344,14 @@ fun MobileRoot() {
         }
     }
     // 如果站源详情随后重新起播，同样保持全局只有一个视频：替换 TMDB 内联会话。
-    LaunchedEffect(globalPlayer.session, globalPlayer.session?.title, tmdbInline.started) {
-        val vod = globalPlayer.session
-        if (vod != null && vod.title.isNotBlank() && tmdbInline.started) {
+    LaunchedEffect(
+        globalPlayer.session,
+        globalPlayer.session?.userStartedPlayback,
+        globalPlayer.session?.playState,
+        globalPlayer.session?.title,
+        tmdbInline.started,
+    ) {
+        if (globalPlayer.isActiveForMini() && tmdbInline.started) {
             tmdbInline.close()
         }
     }
@@ -436,6 +429,32 @@ fun MobileRoot() {
     val detailVm: DetailViewModel = viewModel()
     val detailState by detailVm.state.collectAsStateWithLifecycle()
     val openingItem by detailVm.openingItem.collectAsStateWithLifecycle()
+    val leaveDetail: () -> Unit = {
+        val keepMini = PlaybackPrefs.crossAreaMini && globalPlayer.isActiveForMini()
+        navForward = false
+        detailVm.close(keepPlayback = keepMini)
+        if (!keepMini) globalPlayer.close()
+        vodLinkUnderDetail = false
+        page = detailOrigin
+        detailOrigin = Page.Tabs
+    }
+    DisposableEffect(globalPlayer, tmdbInline, detailVm) {
+        tmdbInline.onStarted = {
+            globalPlayer.close()
+            detailVm.clearInlinePlay()
+        }
+        onDispose {
+            tmdbInline.onStarted = null
+            globalPlayer.close()
+            tmdbInline.close()
+        }
+    }
+    LaunchedEffect(PlaybackPrefs.crossAreaMini, page, globalPlayer.session) {
+        if (!PlaybackPrefs.crossAreaMini && page != Page.Detail && globalPlayer.session != null) {
+            globalPlayer.close()
+            detailVm.close(keepPlayback = false)
+        }
+    }
     globalPlayer.session?.let { playbackSession ->
         GlobalPlayerRuntime(
             session = playbackSession,
@@ -443,6 +462,13 @@ fun MobileRoot() {
             context = context,
             ownerKey = globalPlayer.ownerKey,
             holder = globalPlayer,
+        )
+    }
+    tmdbInline.session?.let { tmdbSession ->
+        GlobalTmdbInlineRuntime(
+            session = tmdbSession,
+            context = context,
+            holder = tmdbInline,
         )
     }
     val apiVm: ApiConfigViewModel = viewModel()
@@ -536,10 +562,7 @@ fun MobileRoot() {
             when {
                 detailVm.cancelOpening() -> true
                 page == Page.Detail -> {
-                    detailVm.close()
-                    vodLinkUnderDetail = false
-                    page = detailOrigin
-                    detailOrigin = Page.Tabs
+                    leaveDetail()
                     true
                 }
                 else -> false
@@ -765,13 +788,15 @@ fun MobileRoot() {
     /** 点站内小窗：回到同一个详情页，不重新解析、不重新起播。 */
     val expandGlobalMini: () -> Unit = {
         val tmdbOwner = tmdbInline.owner
-        if (tmdbInline.started && tmdbInline.session != null && tmdbOwner != null) {
+        if (tmdbInline.isActiveForMini() && tmdbOwner != null) {
             val saved = tmdbInline.returnStack
             val savedTop = saved.lastOrNull() as? TmdbRoute.Detail
             val savedTopIsOwner = savedTop != null &&
                 TmdbPlaybackBinding.from(savedTop.tmdbId, savedTop.isMovie, savedTop.vodRef) == tmdbOwner.binding
             tmdbStack = if (savedTopIsOwner) saved else listOf(tmdbOwner.route)
             tmdbPlotPanel = null
+            personSheet = null
+            boundSearchResults = null
             vodLinkCategory = null
             vodLinkUnderDetail = false
             showApiPicker = false
@@ -784,10 +809,20 @@ fun MobileRoot() {
                 detailItem = item
                 tmdbStack = emptyList()
                 tmdbPlotPanel = null
+                personSheet = null
+                boundSearchResults = null
                 vodLinkCategory = null
                 vodLinkUnderDetail = false
                 showApiPicker = false
                 enterDetail()
+                if (detailVm.state.value.info == null) {
+                    detailVm.open(
+                        item,
+                        detailVm.sourceNameOf(item.sourceKey),
+                        onReady = {},
+                        onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+                    )
+                }
             }
         }
     }
@@ -1030,11 +1065,7 @@ fun MobileRoot() {
                 page = Page.Tabs
             }
             page == Page.Detail -> {
-                navForward = false
-                detailVm.close()
-                vodLinkUnderDetail = false
-                page = detailOrigin
-                detailOrigin = Page.Tabs
+                leaveDetail()
             }
             page == Page.SourceFolder -> {
                 // 先在文件夹里退一层，退完了才关页面
@@ -1489,20 +1520,19 @@ fun MobileRoot() {
                 hazeState = hazeState,
             ) {
                 val playbackSession = globalPlayer.session
+                val detailActive = page == Page.Detail && tmdbStack.isEmpty()
                 if (playbackSession == null) {
-                    LaunchedEffect(detailItem) { globalPlayer.prepareOwner(detailItem) }
+                    // 仅当详情页真正处于前台（且无 TMDB 覆盖层占用）时按需准备会话，
+                    // 防止底层详情页在 TMDB 起播后反复重建并抢占播放权。
+                    LaunchedEffect(detailItem, detailActive) {
+                        if (detailActive) globalPlayer.prepareOwner(detailItem)
+                    }
                 } else {
                 DetailScreen(
                     state = detailState,
                     playbackState = detailVm.state,
                     showKey = detailItem?.let { "${it.sourceKey}#${it.id}" }.orEmpty(),
-                    onBack = {
-                        navForward = false
-                        detailVm.close()
-                        vodLinkUnderDetail = false
-                        page = detailOrigin
-                        detailOrigin = Page.Tabs
-                    },
+                    onBack = leaveDetail,
                     onRetry = detailVm::retry,
                     onSelectSource = detailVm::selectSource,
                     onSelectQuality = detailVm::selectQuality,
@@ -1534,6 +1564,7 @@ fun MobileRoot() {
                     onToggleFavorite = detailVm::toggleFavorite,
                     onOpenVodLink = ::openVodLink,
                     externalSession = playbackSession,
+                    surfaceActive = page == Page.Detail,
                 )
                 if (openingItem != null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding().align(Alignment.TopCenter))
@@ -1795,6 +1826,7 @@ fun MobileRoot() {
             TmdbNavigationOverlay(top = tmdbStack.lastOrNull(), forward = navForward, onBack = popTmdb) { top ->
                 TmdbStackHost(
                     top = top,
+                    isTop = top == tmdbStack.lastOrNull(),
                     hazeState = hazeState,
                     onBack = popTmdb,
                     onOpenPerson = { personId -> tmdbStack = tmdbStack + TmdbRoute.Person(personId) },
@@ -1894,173 +1926,134 @@ fun MobileRoot() {
             }
         }
 
-        val vodMiniSession = globalPlayer.session
-        val tmdbMiniSession = tmdbInline.session?.takeIf { tmdbInline.started }
+        val vodMiniSession = globalPlayer.session.takeIf { globalPlayer.isActiveForMini() }
+        val tmdbMiniSession = tmdbInline.session.takeIf { tmdbInline.isActiveForMini() }
         val topTmdbDetail = tmdbStack.lastOrNull() as? TmdbRoute.Detail
         val tmdbOwnerBinding = tmdbInline.owner?.binding
         val tmdbOwnerOnTop = topTmdbDetail != null && tmdbOwnerBinding != null &&
             TmdbPlaybackBinding.from(topTmdbDetail.tmdbId, topTmdbDetail.isMovie, topTmdbDetail.vodRef) == tmdbOwnerBinding
-        // 完整内联播放器显示在 TMDB 页内时，小窗让位；离开页面或切回小窗后恢复。
+        // 直播、短剧或系统画中画独占播放器时，暂停并暂时收起站内小窗，避免双音轨/SurfaceView 冲突。
+        val exclusivePlayerActive = liveFullscreen ||
+            PipController.inPip ||
+            (page == Page.Tabs && tmdbStack.isEmpty() && (tab == Tab.Channel || tab == Tab.ShortDrama))
+        // 完整内联播放器显示在 TMDB 页内时，小窗让位；离开页面或收起为小窗后恢复。
         val showTmdbMini = tmdbMiniSession != null &&
             !(tmdbInline.showInline && tmdbOwnerOnTop) &&
-            !liveFullscreen
-        val showVodMini = vodMiniSession != null && page != Page.Detail && !liveFullscreen
+            !exclusivePlayerActive
+        val showVodMini = vodMiniSession != null && page != Page.Detail && !exclusivePlayerActive
         val usingTmdbMini = showTmdbMini
         val miniSession = when {
             showTmdbMini -> tmdbMiniSession
             showVodMini -> vodMiniSession
             else -> null
         }
-        if (PlaybackPrefs.crossAreaMini &&
-            miniSession != null &&
-            miniSession.title.isNotBlank()
-        ) {
+        val activeBackgroundMini = when {
+            tmdbMiniSession != null && !(tmdbInline.showInline && tmdbOwnerOnTop) -> tmdbMiniSession
+            vodMiniSession != null && page != Page.Detail -> vodMiniSession
+            else -> null
+        }
+        LaunchedEffect(exclusivePlayerActive, activeBackgroundMini) {
+            if (exclusivePlayerActive && activeBackgroundMini != null && activeBackgroundMini.playing) {
+                activeBackgroundMini.pause()
+            }
+        }
+        if (PlaybackPrefs.crossAreaMini && miniSession != null) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val density = LocalDensity.current
-                val relaxedForTmdb = usingTmdbMini
-                // TMDB 内联小窗要精确贴齐页内槽位，因此槽位模式不设 12dp 页边距。
-                val marginPx = with(density) { (if (relaxedForTmdb) 0.dp else 12.dp).toPx() }
-                val statusTopPx = with(density) {
-                    WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx()
+                val shellWindow = windowLayout()
+                val customNav = navigationConfig.enabled
+                val shellLandscape = if (!customNav) shellWindow.landscape else when (navigationConfig.position) {
+                    NavPosition.AUTO -> shellWindow.landscape || shellWindow.wide
+                    NavPosition.BOTTOM -> false
+                    NavPosition.SIDE -> shellWindow.wide || shellWindow.landscape
                 }
-                val navigationBottomPx = with(density) {
-                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx()
-                }
-                val bottomGapPx = with(density) {
-                    (if (page == Page.Tabs) 88.dp else 12.dp).toPx()
-                }
-                val minLongBasePx = with(density) { MiniPlayerMinLongSide.toPx() }
-                val maxLongCapPx = with(density) { MiniPlayerMaxLongSide.toPx() }
-                val defaultLongPx = with(density) { MiniPlayerDefaultLongSide.toPx() }
-                // 内联槽位在竖屏就是整宽 16:9，比普通小窗上限大；槽位模式下按
-                // 当前方向允许长边铺满对应可用维度，让起播/展开时能一模一样。
-                val relaxedMaxLongPx = if (miniPortrait) {
-                    minOf(constraints.maxHeight.toFloat(), constraints.maxWidth * 16f / 9f)
+                val tabsNavVisible = page == Page.Tabs && tmdbStack.isEmpty() && !homeSubPage && tab != Tab.ShortDrama
+                val hasBottomNav = tabsNavVisible && !shellLandscape
+                val endRail = customNav && navigationConfig.railOnRight
+                val railSizeDp = if (customNav) navigationConfig.railWidthDp.dp else NavRailWidth
+                val startRailDp = if (tabsNavVisible && shellLandscape && !endRail) railSizeDp else 0.dp
+                val endRailDp = if (tabsNavVisible && shellLandscape && endRail) railSizeDp else 0.dp
+                val imeBottomPx = WindowInsets.ime.getBottom(density).toFloat()
+                val bottomNavClearanceDp = if (!hasBottomNav) {
+                    12.dp
+                } else if (customNav) {
+                    val gap = if (navigationConfig.layout == NavLayout.DOCKED) 0.dp else navigationConfig.bottomGapDp.dp
+                    navigationBarHeight(navigationConfig) + gap + 12.dp
                 } else {
-                    minOf(constraints.maxWidth.toFloat(), constraints.maxHeight * 16f / 9f)
+                    88.dp
                 }
-                val maxLongPx = (if (relaxedForTmdb) {
-                    relaxedMaxLongPx
-                } else {
-                    minOf(
-                        maxLongCapPx,
-                        minOf(constraints.maxWidth, constraints.maxHeight) * 0.85f,
-                    )
-                }).coerceAtLeast(1f)
-                val effectiveMinLongPx = minOf(minLongBasePx, maxLongPx)
-                val minX = marginPx
-                val minY = statusTopPx + marginPx
-                fun widthFor(longPx: Float): Float = if (miniPortrait) longPx * 9f / 16f else longPx
-                fun heightFor(longPx: Float): Float = if (miniPortrait) longPx else longPx * 9f / 16f
-                fun maxXFor(widthPx: Float): Float = (constraints.maxWidth - widthPx - marginPx).coerceAtLeast(minX)
-                fun maxYFor(heightPx: Float): Float =
-                    (constraints.maxHeight - heightPx - navigationBottomPx - bottomGapPx).coerceAtLeast(minY)
-                fun currentLongPx(): Float =
-                    (miniLongSidePx ?: defaultLongPx).coerceIn(effectiveMinLongPx, maxLongPx)
-                fun visibleFor(widthPx: Float, heightPx: Float): Offset {
-                    val maxX = maxXFor(widthPx)
-                    val maxY = maxYFor(heightPx)
-                    return (miniPosition ?: Offset(maxX, maxY)).let {
-                        Offset(it.x.coerceIn(minX, maxX), it.y.coerceIn(minY, maxY))
-                    }
-                }
-                val currentLong = currentLongPx()
-                val widthPx = widthFor(currentLong)
-                val heightPx = heightFor(currentLong)
-                val visible = visibleFor(widthPx, heightPx)
-                val widthDp = with(density) { widthPx.toDp() }
-                val heightDp = with(density) { heightPx.toDp() }
-                // 与 TmdbDetailWithPlay 的内联播放器同一套槽位算法：
-                // 竖屏顶部整宽 16:9；横屏右上角 46% 宽并让开右侧安全区和 12dp。
-                val landscape = windowLayout().landscape
-                val inlineEndInsetPx = with(density) { safeEndInset().toPx() }
-                val inlineEndPaddingPx = with(density) { 12.dp.toPx() }
-                val inlineTopPaddingPx = with(density) { 8.dp.toPx() }
-                val inlineSlotWidth = if (landscape) {
-                    ((constraints.maxWidth - inlineEndInsetPx - inlineEndPaddingPx).coerceAtLeast(1f) * 0.46f)
-                } else {
-                    constraints.maxWidth.toFloat()
-                }
-                val inlineSlotX = if (landscape) {
-                    constraints.maxWidth - inlineEndInsetPx - inlineEndPaddingPx - inlineSlotWidth
-                } else {
-                    0f
-                }
-                val inlineSlotY = statusTopPx + if (landscape) inlineTopPaddingPx else 0f
-                LaunchedEffect(miniSession, usingTmdbMini) {
-                    if (usingTmdbMini && miniSession != null && lastTmdbMiniSession !== miniSession) {
-                        lastTmdbMiniSession = miniSession
-                        miniPortrait = false
-                        miniLongSidePx = inlineSlotWidth
-                        miniPosition = Offset(inlineSlotX, inlineSlotY)
-                    }
-                }
-                val onMiniDrag: (Offset) -> Unit = { delta ->
-                    val maxX = maxXFor(widthPx)
-                    val maxY = maxYFor(heightPx)
-                    val base = (miniPosition ?: Offset(maxX, maxY)).let {
-                        Offset(it.x.coerceIn(minX, maxX), it.y.coerceIn(minY, maxY))
-                    }
-                    miniPosition = Offset(
-                        (base.x + delta.x).coerceIn(minX, maxX),
-                        (base.y + delta.y).coerceIn(minY, maxY),
-                    )
-                }
-                val onMiniResize: (Offset) -> Unit = { delta ->
-                    val baseLong = currentLongPx()
-                    val baseWidth = widthFor(baseLong)
-                    val baseHeight = heightFor(baseLong)
-                    val basePos = visibleFor(baseWidth, baseHeight)
-                    val horizontal = kotlin.math.abs(delta.x) >= kotlin.math.abs(delta.y)
-                    val deltaLong = if (miniPortrait) {
-                        if (horizontal) delta.x * 16f / 9f else delta.y
-                    } else {
-                        if (horizontal) delta.x else delta.y * 16f / 9f
-                    }
-                    val newLong = (baseLong + deltaLong).coerceIn(effectiveMinLongPx, maxLongPx)
-                    val newWidth = widthFor(newLong)
-                    val newHeight = heightFor(newLong)
-                    // Grow toward the bottom-right when there is room. At a screen
-                    // edge, keep the window on-screen by nudging its top-left.
-                    val newMaxX = maxXFor(newWidth)
-                    val newMaxY = maxYFor(newHeight)
-                    miniPosition = Offset(
-                        basePos.x.coerceIn(minX, newMaxX),
-                        basePos.y.coerceIn(minY, newMaxY),
-                    )
-                    miniLongSidePx = newLong
-                }
-                val onToggleOrientation: () -> Unit = {
-                    val longPx = currentLongPx()
-                    val currentPos = visibleFor(widthFor(longPx), heightFor(longPx))
-                    val nextPortrait = !miniPortrait
-                    val nextWidth = if (nextPortrait) longPx * 9f / 16f else longPx
-                    val nextHeight = if (nextPortrait) longPx else longPx * 9f / 16f
-                    if (miniPosition != null) {
-                        val nextMaxX = maxXFor(nextWidth)
-                        val nextMaxY = maxYFor(nextHeight)
-                        miniPosition = Offset(
-                            currentPos.x.coerceIn(minX, nextMaxX),
-                            currentPos.y.coerceIn(minY, nextMaxY),
-                        )
-                    }
-                    miniPortrait = nextPortrait
-                }
-                MiniPlayerHost(
-                    session = miniSession,
-                    portrait = miniPortrait,
-                    onExpand = expandGlobalMini,
-                    onClose = {
-                        if (usingTmdbMini) tmdbInline.close() else globalPlayer.close()
+                val bounds = MiniPlayerBounds(
+                    containerWidthPx = constraints.maxWidth.toFloat(),
+                    containerHeightPx = constraints.maxHeight.toFloat(),
+                    startInsetPx = with(density) { (safeStartInset() + startRailDp).toPx() },
+                    endInsetPx = with(density) { (safeEndInset() + endRailDp).toPx() },
+                    topInsetPx = with(density) {
+                        WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx()
                     },
-                    onDrag = onMiniDrag,
-                    onResize = onMiniResize,
-                    onToggleOrientation = onToggleOrientation,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .absoluteOffset { IntOffset(visible.x.roundToInt(), visible.y.roundToInt()) }
-                        .size(width = widthDp, height = heightDp),
+                    bottomInsetPx = with(density) {
+                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx()
+                    },
+                    imeBottomPx = imeBottomPx,
+                    bottomGapPx = with(density) { bottomNavClearanceDp.toPx() },
+                    marginPx = with(density) { 12.dp.toPx() },
+                    minLongBasePx = with(density) { MiniPlayerMinLongSide.toPx() },
+                    maxLongCapPx = with(density) { MiniPlayerMaxLongSide.toPx() },
+                    defaultLongPx = with(density) { MiniPlayerDefaultLongSide.toPx() },
                 )
+                val minHeightForImePx = with(density) { 80.dp.toPx() }
+                if (!bounds.shouldHideForIme(minHeightForImePx)) {
+                    val currentLong = bounds.clampLongPx(miniLongSidePx, miniPortrait)
+                    val widthPx = bounds.widthFor(currentLong, miniPortrait)
+                    val heightPx = bounds.heightFor(currentLong, miniPortrait)
+                    val visible = bounds.resolvePosition(miniPosition, widthPx, heightPx)
+                    val visibleOffset = IntOffset(visible.x.roundToInt(), visible.y.roundToInt())
+                    val widthDp = with(density) { widthPx.toDp() }
+                    val heightDp = with(density) { heightPx.toDp() }
+                    val onMiniDrag: (Offset) -> Unit = { delta ->
+                        miniPosition = bounds.drag(miniPosition, delta, widthPx, heightPx)
+                    }
+                    val onMiniResize: (Offset) -> Unit = { delta ->
+                        val (nextPos, nextLong) = bounds.resize(
+                            storedPosition = miniPosition,
+                            storedLongSidePx = miniLongSidePx,
+                            delta = delta,
+                            portrait = miniPortrait,
+                        )
+                        miniPosition = nextPos
+                        miniLongSidePx = nextLong
+                    }
+                    val onToggleOrientation: () -> Unit = {
+                        val (nextPos, nextLong, nextPortrait) = bounds.toggleOrientation(
+                            storedPosition = miniPosition,
+                            storedLongSidePx = miniLongSidePx,
+                            currentPortrait = miniPortrait,
+                        )
+                        miniPosition = nextPos
+                        miniLongSidePx = nextLong
+                        miniPortrait = nextPortrait
+                    }
+                    MiniPlayerHost(
+                        session = miniSession,
+                        portrait = miniPortrait,
+                        onExpand = expandGlobalMini,
+                        onClose = {
+                            if (usingTmdbMini) {
+                                tmdbInline.close()
+                            } else {
+                                globalPlayer.close()
+                                detailVm.close(keepPlayback = false)
+                            }
+                        },
+                        onDrag = onMiniDrag,
+                        onResize = onMiniResize,
+                        onToggleOrientation = onToggleOrientation,
+                        surfaceSyncKey = visibleOffset,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .absoluteOffset { visibleOffset }
+                            .size(width = widthDp, height = heightDp),
+                    )
+                }
             }
         }
 
@@ -2301,6 +2294,7 @@ internal fun ExtensionPageHost(page: ExtensionPage, onBack: () -> Unit) {
 @Composable
 private fun TmdbStackHost(
     top: TmdbRoute,
+    isTop: Boolean,
     hazeState: HazeState,
     onBack: () -> Unit,
     onOpenPerson: (Int) -> Unit,
@@ -2331,6 +2325,7 @@ private fun TmdbStackHost(
         }
         is TmdbRoute.Detail -> TmdbDetailWithPlay(
             route = top,
+            isTop = isTop,
             hazeState = hazeState,
             onBack = onBack,
             onOpenPerson = onOpenPerson,
@@ -2363,6 +2358,7 @@ private class TmdbInlinePlaybackRequest(val binding: TmdbPlaybackBinding) {
 @Composable
 internal fun TmdbDetailWithPlay(
     route: TmdbRoute.Detail,
+    isTop: Boolean = true,
     hazeState: HazeState,
     onBack: () -> Unit,
     onOpenPerson: (Int) -> Unit,
@@ -2407,7 +2403,7 @@ internal fun TmdbDetailWithPlay(
     }
     BackHandler(enabled = inlineFullscreen) { inlineFullscreen = false }
 
-    // 内联模式：进入即预加载 VOD 详情
+    // 内联模式：进入即预加载 VOD 详情（按需在真正起播时才接管根层会话，浏览其他 TMDB 页不会误杀当前小窗）
     val globalTmdbInline = LocalGlobalTmdbInline.current
     LaunchedEffect(vm, binding, inlineMode) {
         if (inlineMode) {
@@ -2416,22 +2412,30 @@ internal fun TmdbDetailWithPlay(
             vm.loadInlineVod()
         }
     }
-    // 由根层持有器统一托管，离开 TMDB 页后会话仍可继续，并在重新展开时复用。
-    LaunchedEffect(globalTmdbInline, binding, inlineMode, route) {
-        if (globalTmdbInline != null && inlineMode) {
-            globalTmdbInline.prepare(route, binding)
-        }
-    }
 
     val localSession = remember(context, binding, inlineMode, globalTmdbInline) {
         if (inlineMode && globalTmdbInline == null) com.github.tvbox.osc.mobile.ui.player.PlayerSession(context) else null
     }
     val session = if (globalTmdbInline != null) {
-        if (inlineMode) globalTmdbInline.session?.takeIf { globalTmdbInline.owner?.binding == binding } else null
+        if (inlineMode) globalTmdbInline.sessionFor(binding) else null
     } else {
         localSession
     }
-    var playingEpisode by remember(binding, inlineMode) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var playingEpisode by remember(binding, inlineMode) {
+        mutableStateOf(
+            if (session != null && inline.playingSourceIndex >= 0 && inline.playingEpisodeIndex >= 0) {
+                inline.playingSourceIndex to inline.playingEpisodeIndex
+            } else {
+                null
+            },
+        )
+    }
+    LaunchedEffect(session, inline.playingSourceIndex, inline.playingEpisodeIndex) {
+        if (session != null && inline.playingSourceIndex >= 0 && inline.playingEpisodeIndex >= 0) {
+            playingEpisode = inline.playingSourceIndex to inline.playingEpisodeIndex
+            previewSourceIndex = inline.playingSourceIndex
+        }
+    }
     val inlinePlayback = remember(binding, inlineMode) { TmdbInlinePlaybackRequest(binding) }
     DisposableEffect(session) {
         vm.attachSeamlessDriver(session)
@@ -2449,8 +2453,8 @@ internal fun TmdbDetailWithPlay(
             if (globalTmdbInline == null) {
                 localSession?.release()
             } else {
-                val current = globalTmdbInline.session?.takeIf { globalTmdbInline.owner?.binding == binding }
-                val keep = PlaybackPrefs.crossAreaMini && globalTmdbInline.started
+                val current = globalTmdbInline.sessionFor(binding)
+                val keep = PlaybackPrefs.crossAreaMini && globalTmdbInline.isActiveForMini()
                 globalTmdbInline.releaseOnPageExit(current, keep)
             }
         }
@@ -2462,7 +2466,7 @@ internal fun TmdbDetailWithPlay(
 
     fun currentInlinePlayer(): com.github.tvbox.osc.mobile.ui.player.PlayerSession? =
         if (globalTmdbInline != null) {
-            globalTmdbInline.session?.takeIf { globalTmdbInline.owner?.binding == binding }
+            globalTmdbInline.sessionFor(binding)
         } else {
             session
         }
@@ -2481,7 +2485,6 @@ internal fun TmdbDetailWithPlay(
         startPositionMs: Long = 0L,
         bypassPreload: Boolean = false,
     ) {
-        val player = ensureInlinePlayer() ?: return
         if (!hasCurrentInlineBinding()) return
         // 通知与自动续播在后台仍运行，集数必须从 ViewModel 读取，不能使用页面快照。
         val current = vm.inline.value
@@ -2489,9 +2492,11 @@ internal fun TmdbDetailWithPlay(
         val episode = source.episodes.getOrNull(index) ?: return
         resume?.consumed = true
         // 手动点选紧邻下一集或点「下一集」时，若 L3 无缝队列已就绪直接同实例瞬切（零封面零转圈）
-        if (startPositionMs <= 0L && !bypassPreload &&
+        val existingPlayer = currentInlinePlayer()
+        if (existingPlayer != null &&
+            startPositionMs <= 0L && !bypassPreload &&
             lineIndex == current.playingSourceIndex &&
-            player.trySeamlessNext(index)
+            existingPlayer.trySeamlessNext(index)
         ) {
             return
         }
@@ -2510,6 +2515,7 @@ internal fun TmdbDetailWithPlay(
                 Toast.makeText(context, "解析播放地址失败", Toast.LENGTH_SHORT).show()
                 return@launch
             }
+            val player = ensureInlinePlayer() ?: return@launch
             // Keep the playing line/episode intact until the requested stream is ready.
             if (lineIndex != latest.sourceIndex) vm.selectInlineSource(lineIndex)
             vm.selectInlineEpisode(index)
@@ -2526,7 +2532,7 @@ internal fun TmdbDetailWithPlay(
             )
             vm.lastInlineRequest = full
             vm.markInlinePlaying(lineIndex, index)
-            globalTmdbInline?.onPlaybackStarted(showInline = !PlaybackPrefs.crossAreaMini)
+            globalTmdbInline?.onPlaybackStarted(showInline = true)
             player.play(full)
             playingEpisode = lineIndex to index
         }
@@ -2534,7 +2540,9 @@ internal fun TmdbDetailWithPlay(
 
     LaunchedEffect(resume, inlineMode, inline.sources, inline.loadFailed) {
         // 从小窗重新展开时已有全局会话，不能因为旧的历史续播信息再起播一次。
-        if (globalTmdbInline != null && globalTmdbInline.started && session != null) return@LaunchedEffect
+        if (globalTmdbInline != null && globalTmdbInline.isActiveForMini() && globalTmdbInline.owner?.binding == binding) {
+            return@LaunchedEffect
+        }
         if (resume == null || resume.consumed || !hasCurrentInlineBinding()) return@LaunchedEffect
         if (resume.historyApi != RoomDataManger.currentHistoryApi()) return@LaunchedEffect
         if (inline.sources.isEmpty()) {
@@ -2617,7 +2625,15 @@ internal fun TmdbDetailWithPlay(
             // 手动切集尚在解析时，旧流结束不能再跳过一集。
             if (inlinePlayback.job?.isActive != true) playAdjacentInlineEpisode(1)
         }
+        if (globalTmdbInline != null && session != null) {
+            globalTmdbInline.onPrev = { playAdjacentInlineEpisode(-1) }
+            globalTmdbInline.onNext = { playAdjacentInlineEpisode(1) }
+        }
         onDispose {
+            if (globalTmdbInline != null && globalTmdbInline.session === session) {
+                globalTmdbInline.onPrev = null
+                globalTmdbInline.onNext = null
+            }
             session?.onPreloadTick = null
             session?.onSeamlessAdopted = null
             session?.onRecoverPreload = null
@@ -2689,6 +2705,12 @@ internal fun TmdbDetailWithPlay(
             onPlayVod(ref, meta)
             return
         }
+        // 若本页已处于小窗收起态，点「播放」直接展开完整内联播放器并继续播，不重新解析
+        if (session != null && globalTmdbInline != null && globalTmdbInline.isActiveForMini() && !globalTmdbInline.showInline) {
+            globalTmdbInline.showInline = true
+            if (!session.playing) session.play()
+            return
+        }
         // 内联播放：解析当前集并直接在页面内起播
         if (!hasCurrentInlineBinding()) {
             Toast.makeText(context, "站源影片还没有加载好", Toast.LENGTH_SHORT).show()
@@ -2726,8 +2748,11 @@ internal fun TmdbDetailWithPlay(
                     inlineCanShowEpisodes = hasCurrentInlineBinding() && inline.sources.isNotEmpty(),
                     previewPlayback = preview,
                     onInlineEpisodeClick = {
-                        // 小窗显示时页内“选集”仍可点：先展开完整内联播放器再开面板。
-                        if (globalTmdbInline != null && PlaybackPrefs.crossAreaMini &&
+                        // 本片小窗显示时点页内「选集」，先展开完整内联播放器再开面板。
+                        if (globalTmdbInline != null &&
+                            PlaybackPrefs.crossAreaMini &&
+                            globalTmdbInline.isActiveForMini() &&
+                            globalTmdbInline.owner?.binding == binding &&
                             !globalTmdbInline.showInline
                         ) {
                             globalTmdbInline.showInline = true
@@ -2801,6 +2826,9 @@ internal fun TmdbDetailWithPlay(
                     onOpenTmdbPerson = onOpenPersonSheet,
                     sheet = inlinePlayerSheet,
                     onOpenSheet = { inlinePlayerSheet = it },
+                    manageBackgroundPlayback = globalTmdbInline == null,
+                    manageLifecycle = globalTmdbInline == null,
+                    surfaceActive = isTop && inlinePlayerShown,
                     modifier = if (inlineFullscreen) {
                         Modifier.fillMaxSize().zIndex(2f)
                     } else {
@@ -2831,7 +2859,7 @@ internal fun TmdbDetailWithPlay(
         }
 
         // 内联选集面板
-        if (inlinePlayerShown && (if (style2) episodeSheetOpen else episodeSheetMounted) && hasCurrentInlineBinding()) {
+        if ((if (style2) episodeSheetOpen else episodeSheetMounted) && hasCurrentInlineBinding()) {
             WithUiStyle(UiStyle.CLASSIC) {
                 InlineEpisodeSheet(
                     inline = inline,

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.github.tvbox.osc.mobile.data.VodItem
+import xyz.doikki.videoplayer.player.VideoView
 
 /**
  * Owns the one VOD player that may outlive its detail page. When another
@@ -19,6 +20,14 @@ internal class GlobalPlayerSession(private val context: Context) {
 
     var ownerItem: VodItem? by mutableStateOf(null)
         private set
+
+    /** True when the owned session has actually been started by the user and can stay in the mini window. */
+    fun isActiveForMini(): Boolean {
+        val current = session ?: return false
+        return current.userStartedPlayback &&
+            current.title.isNotBlank() &&
+            current.playState != VideoView.STATE_IDLE
+    }
 
     /**
      * Called before entering a detail page. A different detail replaces the

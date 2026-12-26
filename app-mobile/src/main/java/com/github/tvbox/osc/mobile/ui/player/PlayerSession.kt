@@ -538,6 +538,13 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     var playToken by mutableIntStateOf(0)
         private set
 
+    /** 已消费自动全屏的 playToken：跨页面小窗返回详情页后，同一集不会再次拉回全屏 */
+    internal var autoFullscreenConsumedToken: Int = -1
+
+    /** 用户实际触发过播放（而非图文详情仅预置首帧 autoplay=false） */
+    var userStartedPlayback by mutableStateOf(false)
+        private set
+
     /** 起播：同一个 videoView 反复换地址，不新建实例 */
     fun play(request: PlayRequest) {
         val capability = when (engine) { 1 -> "ijk"; 3 -> "mpv"; else -> "media3" }
@@ -572,6 +579,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         canReparse = request.origin != null
         if (request.autoplay && previous?.title != request.title) playToken++
         pauseOnPrepared = !request.autoplay
+        userStartedPlayback = request.autoplay
         title = request.title
         mediaPoster = request.poster.trim()
         singer = request.singer.trim()
@@ -774,12 +782,26 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         Toast.makeText(appContext, "正在使用移动数据播放，注意流量消耗", Toast.LENGTH_SHORT).show()
     }
 
-    /** 小窗里弹幕挤成一团，按设置收起；字幕保留。显隐归弹幕开关管，这里只动透明度 */
-    fun onPipModeChanged(inPip: Boolean) {
-        val hide = inPip && PlaybackPrefs.pipHideDanmaku
+    private var inPipMode = false
+    private var inMiniMode = false
+
+    private fun updateDanmakuSuppression() {
+        val hide = (inPipMode || inMiniMode) && PlaybackPrefs.pipHideDanmaku
         // 逐帧引擎收起绘制层，同时保留弹幕内容和时钟。
         val frame = danmakuView as? FrameDanmakuView
         if (frame != null) frame.setSuppressed(hide) else danmakuView.alpha = if (hide) 0f else 1f
+    }
+
+    /** 小窗里弹幕挤成一团，按设置收起；字幕保留。显隐归弹幕开关管，这里只动透明度 */
+    fun onPipModeChanged(inPip: Boolean) {
+        inPipMode = inPip
+        updateDanmakuSuppression()
+    }
+
+    /** 站内跨区域小窗同样遵循「小窗隐藏弹幕」设置，退出小窗时恢复。 */
+    fun onMiniModeChanged(inMini: Boolean) {
+        inMiniMode = inMini
+        updateDanmakuSuppression()
     }
 
     /** 预置画面：播起来再压住，停在首帧；seek 一拍确保解码器出过一帧 */
@@ -822,11 +844,13 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     fun togglePlay() {
         pauseOnPrepared = false
+        userStartedPlayback = true
         videoView.setMute(muted)
         if (videoView.isPlaying) videoView.pause() else videoView.start()    }
 
     fun play() {
         pauseOnPrepared = false
+        userStartedPlayback = true
         videoView.setMute(muted)
         if (!videoView.isPlaying) videoView.start()
     }
@@ -1683,6 +1707,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         discChapters = emptyList()
         discEditions = emptyList()
         releasePlayer()
+        userStartedPlayback = false
         wsDanmaku?.close()
         danmuController?.reset()
         hasDanmaku = false
@@ -1693,6 +1718,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     }
 
     fun release() {
+        userStartedPlayback = false
+        inPipMode = false
+        inMiniMode = false
         onHistoryProgress = null
         onCompleted = null
         onRefreshLive = null
