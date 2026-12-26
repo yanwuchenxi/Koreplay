@@ -15,6 +15,7 @@ object PlaybackPrefs {
     private const val KEY_PIP_ACTIONS = "mobile_pip_actions"
     private const val KEY_PIP_HIDE_DANMAKU = "mobile_pip_hide_danmaku"
     private const val KEY_BG_PLAY = "mobile_bg_play"
+    private const val KEY_CROSS_AREA_MINI = "mobile_cross_area_mini"
     private const val KEY_AUDIO_FOCUS = "mobile_audio_focus"
     private const val KEY_NOISY_PAUSE = "mobile_noisy_pause"
     private const val KEY_AUTO_PLAY = "mobile_auto_play"
@@ -143,6 +144,14 @@ object PlaybackPrefs {
         set(value) {
             backgroundPlayState.value = value
             Hawk.put(KEY_BG_PLAY, value)
+        }
+
+    private val crossAreaMiniState = mutableStateOf(Hawk.get(KEY_CROSS_AREA_MINI, true))
+    var crossAreaMini: Boolean
+        get() = crossAreaMiniState.value
+        set(value) {
+            crossAreaMiniState.value = value
+            Hawk.put(KEY_CROSS_AREA_MINI, value)
         }
 
     var audioFocus: Boolean
@@ -363,6 +372,7 @@ object PlaybackPrefs {
             KEY_MPV_BRIGHTNESS, KEY_MPV_CONTRAST, KEY_MPV_SATURATION, KEY_MPV_HUE, KEY_MPV_GAMMA,
         ).forEach { Hawk.delete(it) }
         backgroundPlayState.value = false
+        crossAreaMiniState.value = true
         controlStyle = STYLE_CLASSIC
         render = 1
         engine = 2
