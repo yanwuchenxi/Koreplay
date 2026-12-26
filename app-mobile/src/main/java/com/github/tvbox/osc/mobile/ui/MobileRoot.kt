@@ -244,7 +244,7 @@ private class Tab private constructor(
     }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, AiSubtitle, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 internal sealed interface TmdbRoute {
@@ -1058,7 +1058,7 @@ fun MobileRoot() {
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.LiveConfig ||
                 page == Page.Extension ||
-                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
+                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting || page == Page.AiSubtitle ||
                 page == Page.Changelog || page == Page.CacheManage || page == Page.LogSettings || page == Page.BackupSync ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
@@ -1329,6 +1329,10 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.PlaybackSetting
                                 },
+                                onAiSubtitleSetting = {
+                                    navForward = true
+                                    page = Page.AiSubtitle
+                                },
                                 onChangelog = {
                                     navForward = true
                                     page = Page.Changelog
@@ -1538,6 +1542,8 @@ fun MobileRoot() {
                     onSelectQuality = detailVm::selectQuality,
                     onSelectEpisode = detailVm::selectEpisode,
                     onPlay = detailVm::play,
+                    onConfirmSharedResume = detailVm::confirmSharedResume,
+                    onRejectSharedResume = detailVm::rejectSharedResume,
                     onRefreshLive = detailVm::refreshLivePlayback,
                     onPreloadProgress = detailVm::onPreloadProgress,
                     onAttachSeamlessDriver = detailVm::attachSeamlessDriver,
@@ -1682,6 +1688,15 @@ fun MobileRoot() {
                     onOpenEpisodeRules = {
                         navForward = true
                         page = Page.EpisodeRuleSetting
+                    },
+                )
+            }
+
+            Page.AiSubtitle -> WallpaperBackground(Modifier.fillMaxSize()) {
+                com.github.tvbox.osc.mobile.ui.settings.AiSubtitleSettingScreen(
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
                     },
                 )
             }
