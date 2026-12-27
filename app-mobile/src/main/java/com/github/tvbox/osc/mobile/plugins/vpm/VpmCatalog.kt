@@ -38,7 +38,7 @@ internal class VpmCatalog(private val moduleId: String) : CatalogHost {
                 JSONObject()
                     .put("id", source.key)
                     .put("name", source.name)
-                    .put("searchable", source.isSearchable)
+                    .put("searchable", source.isSearchable())
                     .put("web", source.type == 0 || source.type == 1)
                     .put("current", source.key == current)
             )

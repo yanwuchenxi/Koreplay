@@ -149,9 +149,9 @@ internal object VpmEngines : ApiConfig.ModuleEngineBridge {
         api = source.api
         ext = source.extension
         type = 3
-        searchable = 1
-        quickSearch = 1
-        filterable = 1
-        changeable = 1
+        setSearchable(1)
+        setQuickSearch(1)
+        setFilterable(1)
+        setChangeable(1)
     }
 }

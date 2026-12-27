@@ -45,10 +45,10 @@ internal object VpmMedia {
                 api = "vpm-media://$moduleId"
                 ext = moduleId
                 type = 3
-                searchable = 0
-                quickSearch = 0
-                filterable = 0
-                changeable = 0
+                setSearchable(0)
+                setQuickSearch(0)
+                setFilterable(0)
+                setChangeable(0)
                 hide = 1
             })
         }.onFailure { VpmRuntime.log(moduleId, "媒体站源注册失败：${it.javaClass.simpleName}") }
