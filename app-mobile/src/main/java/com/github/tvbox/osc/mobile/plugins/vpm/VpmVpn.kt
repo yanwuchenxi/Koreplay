@@ -330,7 +330,7 @@ internal class VpmVpnNotification(private val context: Context) {
             flags,
         )
         return NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_vpn_ic)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("$name · VPN")
             .setContentText(status)
             .setContentIntent(open)

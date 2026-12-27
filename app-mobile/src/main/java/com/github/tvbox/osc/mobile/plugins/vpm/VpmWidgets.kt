@@ -26,6 +26,7 @@ import androidx.core.graphics.PathParser
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import coil3.toBitmap
 import com.fongmi.vodplus.module.MediaCard
 import com.fongmi.vodplus.module.PageWidgets
@@ -72,11 +73,15 @@ internal object VpmImages {
             target.setImageDrawable(null)
             return
         }
-        runCatching {
-            SingletonImageLoader.get(context).enqueue(
-                ImageRequest.Builder(context).data(url).target(target).build()
-            )
-        }.onFailure { VpmRuntime.log("host", "图片加载异常：${it.javaClass.simpleName}") }
+        Thread {
+            runCatching {
+                val result = SingletonImageLoader.get(context).execute(
+                    ImageRequest.Builder(context).data(url).build()
+                ) as? SuccessResult ?: return@runCatching
+                val bitmap = result.image.toBitmap()
+                target.post { target.setImageBitmap(bitmap) }
+            }.onFailure { VpmRuntime.log("host", "图片加载异常：${it.javaClass.simpleName}") }
+        }.start()
     }
 
     /** 大海报取色（artwork.palette）：加载图片并把主色设为底板色与 tag。 */
@@ -85,28 +90,24 @@ internal object VpmImages {
             target.setImageDrawable(null)
             return
         }
-        runCatching {
-            SingletonImageLoader.get(context).enqueue(
-                ImageRequest.Builder(context)
-                    .data(url)
-                    .target(target)
-                    .listener(onSuccess = { _, result ->
-                        runCatching {
-                            val bitmap = result.image.toBitmap()
-                            Palette.from(bitmap).maximumColorCount(16).generate { palette ->
-                                val color = palette?.vibrantSwatch?.rgb
-                                    ?: palette?.dominantSwatch?.rgb
-                                    ?: return@generate
-                                target.post {
-                                    target.setBackgroundColor(color)
-                                    target.tag = color
-                                }
-                            }
-                        }
-                    })
-                    .build()
-            )
-        }.onFailure { VpmRuntime.log("host", "海报取色异常：${it.javaClass.simpleName}") }
+        Thread {
+            runCatching {
+                val result = SingletonImageLoader.get(context).execute(
+                    ImageRequest.Builder(context).data(url).build()
+                ) as? SuccessResult ?: return@runCatching
+                val bitmap = result.image.toBitmap()
+                target.post { target.setImageBitmap(bitmap) }
+                Palette.from(bitmap).maximumColorCount(16).generate { palette ->
+                    val color = palette?.vibrantSwatch?.rgb
+                        ?: palette?.dominantSwatch?.rgb
+                        ?: return@generate
+                    target.post {
+                        target.setBackgroundColor(color)
+                        target.tag = color
+                    }
+                }
+            }.onFailure { VpmRuntime.log("host", "海报取色异常：${it.javaClass.simpleName}") }
+        }.start()
     }
 }
 

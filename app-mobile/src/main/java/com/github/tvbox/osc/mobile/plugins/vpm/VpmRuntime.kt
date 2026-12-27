@@ -1818,7 +1818,7 @@ object VpmRuntime {
 
     // ---- 模块环境 ----
 
-    private class Environment(
+    internal class Environment(
         private val record: Record,
         private val loader: ClassLoader,
     ) : ModuleEnvironment, HostServices {
