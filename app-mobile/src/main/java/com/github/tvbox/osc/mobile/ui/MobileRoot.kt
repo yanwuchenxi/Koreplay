@@ -233,9 +233,6 @@ private class Tab private constructor(
     val activeIcon: ImageVector,
     val order: Int,
     val extension: com.github.tvbox.osc.mobile.extension.NavTab? = null,
-    /** VPM 模块 tab：点击打开模块页，不切换宿主 Tab。 */
-    val vpmModuleId: String? = null,
-    val vpmRoute: String? = null,
 ) {
     override fun equals(other: Any?) = other is Tab && other.key == key
     override fun hashCode() = key.hashCode()
@@ -245,24 +242,12 @@ private class Tab private constructor(
         val Channel = Tab("channel", "频道", Icons.Outlined.LiveTv, Icons.Rounded.LiveTv, 30)
         val ShortDrama = Tab("shortDrama", "短剧", Icons.Outlined.Movie, Icons.Rounded.Movie, 40)
         val Settings = Tab("settings", "设置", Icons.Outlined.Settings, Icons.Rounded.Settings, 100)
+        /** VPM 固定「扩展」tab：全部模块集中在一个列表页，不再每模块占一个底栏按钮。 */
+        val Extensions = Tab("vpmExtensions", "扩展", Icons.Rounded.Extension, Icons.Rounded.Extension, 50)
         private val builtins = listOf(Home, Channel, ShortDrama, Settings)
 
         fun of(tab: com.github.tvbox.osc.mobile.extension.NavTab) =
             Tab("ext:" + tab.id, tab.label, tab.icon, tab.activeIcon, tab.order, tab)
-
-        /**
-         * VPM 模块 tab。ModuleTab.iconPath 是 24×24 Android Path，
-         * 无法直接转 Compose 图标，统一用 Extension 图标占位。
-         */
-        fun vpm(moduleId: String, tab: com.fongmi.vodplus.module.ModuleTab) = Tab(
-            key = "vpm:$moduleId:${tab.id}",
-            label = tab.title,
-            icon = Icons.Rounded.Extension,
-            activeIcon = Icons.Rounded.Extension,
-            order = 50,
-            vpmModuleId = moduleId,
-            vpmRoute = tab.route,
-        )
 
         /** 本体自带 + 已装扩展的全部 tab，按 order 排 */
         val all: List<Tab> by lazy {
@@ -341,8 +326,10 @@ fun MobileRoot() {
             .onFailure { vpmLog("moduleTabs failed", it) }
             .getOrDefault(emptyList())
     }
-    val vpmTabEntries = remember(vpmModuleTabs) {
-        vpmModuleTabs.map { (moduleId, tab) -> Tab.vpm(moduleId, tab) }
+    val vpmModules by VpmRuntime.modules.collectAsStateWithLifecycle()
+    val vpmTabEntries = remember(vpmModules) {
+        if (vpmModules.any { it.enabled && it.hasEntry }) listOf(Tab.Extensions)
+        else emptyList()
     }
     var showVpmEntries by remember { mutableStateOf(false) }
     var vpmLongPressTarget by remember {
@@ -569,7 +556,7 @@ fun MobileRoot() {
         NavigationItem(entry.key, entry.label, entry.icon, entry.activeIcon, available,
             if (available) null else if (entry == Tab.ShortDrama) "添加短剧站源后可用" else "请先启用对应插件功能")
     } + vpmTabEntries.map { entry ->
-        // VPM 模块 tab：图标用 Extension 占位（iconPath 无法转 Compose 图标），点击打开模块页。
+        // VPM 固定「扩展」tab：有可用模块时才出现。
         NavigationItem(entry.key, entry.label, entry.icon, entry.activeIcon, available = true)
     } + com.github.tvbox.osc.mobile.ui.navigation.libraryNavigationItems()
     LaunchedEffect(configurationReady, navigationItems.map { it.key to it.available }) {
@@ -1642,16 +1629,7 @@ fun MobileRoot() {
                 }
                 val selectNavigation: (String) -> Unit = { key ->
                     startupNavigationResolved = true
-                    // VPM 模块 tab：打开模块页，不切换宿主 Tab。
-                    val vpmEntry = vpmTabEntries.firstOrNull { it.key == key }
-                    if (vpmEntry?.vpmModuleId != null && vpmEntry.vpmRoute != null) {
-                        runCatching {
-                            VpmRuntime.openModulePage(
-                                context, vpmEntry.vpmModuleId, vpmEntry.vpmRoute,
-                            )
-                        }.onFailure { vpmLog("openModulePage tab failed", it) }
-                    }
-                    Tab.all.firstOrNull { it.key == key }?.let { target ->
+                    (Tab.all + Tab.Extensions).firstOrNull { it.key == key }?.let { target ->
                         if (target == tab && customNav && navigationConfig.reselectScrollTop) {
                             NavigationScrollRequests.request(key)
                         } else tab = target
@@ -1862,6 +1840,10 @@ fun MobileRoot() {
                                 },
                             )
 
+                            // VPM 固定扩展 tab：模块列表页
+                            Tab.Extensions -> {
+                                com.github.tvbox.osc.mobile.plugins.vpm.VpmExtensionsScreen()
+                            }
                             // 扩展插件登记的 tab
                             else -> {
                                 // 追更扩展原生适配壁纸；外部 SDK 扩展（如网页 tab、计算器）无权访问宿主 BaseThemeOverlay，
@@ -1965,13 +1947,7 @@ fun MobileRoot() {
                     moduleTabs = vpmTabEntries,
                     onSelect = { entry ->
                         startupNavigationResolved = true
-                        if (entry.vpmModuleId != null && entry.vpmRoute != null) {
-                            runCatching {
-                                VpmRuntime.openModulePage(context, entry.vpmModuleId, entry.vpmRoute)
-                            }.onFailure { vpmLog("openModulePage rail tab failed", it) }
-                        } else {
-                            tab = entry
-                        }
+                        tab = entry
                     },
                     modifier = Modifier.align(Alignment.CenterStart),
                 ) else if (!customNav && showNav) BottomNavBar(
@@ -1981,13 +1957,7 @@ fun MobileRoot() {
                     moduleTabs = vpmTabEntries,
                     onSelect = { entry ->
                         startupNavigationResolved = true
-                        if (entry.vpmModuleId != null && entry.vpmRoute != null) {
-                            runCatching {
-                                VpmRuntime.openModulePage(context, entry.vpmModuleId, entry.vpmRoute)
-                            }.onFailure { vpmLog("openModulePage bottom tab failed", it) }
-                        } else {
-                            tab = entry
-                        }
+                        tab = entry
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -4006,7 +3976,7 @@ private fun Color.isLightTone(): Boolean = (red + green + blue) / 3f >= 0.5f
 /** 横屏侧边导航宽度（不含左侧安全区） */
 private val NavRailWidth = 76.dp
 
-/** 底栏/侧栏共用的可见 Tab：短剧按可用性、扩展 tab 按扩展自己的条件显示，VPM 模块 tab 追加在设置之前 */
+/** 底栏/侧栏共用的可见 Tab：短剧按可用性、扩展 tab 按扩展自己的条件显示，VPM 固定「扩展」tab 追加在设置之前 */
 private fun visibleTabs(shortDramaAvailable: Boolean, moduleTabs: List<Tab> = emptyList()): List<Tab> {
     val host = Tab.all.filter {
         (it != Tab.ShortDrama || shortDramaAvailable) &&
