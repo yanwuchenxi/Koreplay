@@ -7,11 +7,17 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import com.fongmi.vodplus.module.CrawlerEngine
 import com.fongmi.vodplus.module.HostServices
 import com.fongmi.vodplus.module.ModuleEntry
 import com.fongmi.vodplus.module.ModuleEnvironment
 import com.fongmi.vodplus.module.ModuleSource
 import com.fongmi.vodplus.module.ModuleTasks
+import com.fongmi.vodplus.module.catalog.CatalogHost
+import com.fongmi.vodplus.module.font.FontHost
+import com.fongmi.vodplus.module.settings.ConfigHost
+import com.fongmi.vodplus.module.settings.SettingsHost
+import com.github.tvbox.osc.api.ApiConfig
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -54,13 +60,18 @@ class VpmPendingInstall internal constructor(
  * VodPlus VPM 模块运行时（第一批：核心运行时）。
  *
  * 与 koreplugin 插件系统并行：koreplugin 是鲸落影视自有能力拆分，VPM 是第三方
- * 签名模块包（.vpm）。本批只声明已实测能力，见 [SUPPORTED]；内容源分发、详情
- * 插槽、皮肤、代理/VPN 在后续批次接入，届时再扩 supports。
+ * 签名模块包（.vpm）。第二批 2a 接入内容源引擎分发、账号站源、Catalog、
+ * Config/Settings、字体服务；详情插槽、皮肤、代理/VPN 在后续批次接入，
+ * 届时再扩 supports。
  */
 object VpmRuntime {
 
     /** 本批已实现并可声明的能力（contracts.json supports 子集）。 */
-    val SUPPORTED = setOf("lifecycle", "lifecycle.visibility", "tasks", "network.events")
+    val SUPPORTED = setOf(
+        "lifecycle", "lifecycle.visibility", "tasks", "network.events",
+        "catalog", "catalog.live", "history", "favorites",
+        "settings", "config", "config.module", "theme", "fonts",
+    )
 
     private const val TAG = "VpmRuntime"
     private const val MAX_ARCHIVE_BYTES = 512L * 1024 * 1024
@@ -72,7 +83,7 @@ object VpmRuntime {
         Thread(action, "VPM-Lifecycle").apply { isDaemon = true }
     }
 
-    private class Record(
+    internal class Record(
         val manifest: ModuleManifest,
         val signer: String,
         val digest: String,
@@ -81,13 +92,34 @@ object VpmRuntime {
     ) {
         val id: String get() = manifest.id
         var entry: ModuleEntry? = null
+        var engine: CrawlerEngine? = null
+        var loader: ClassLoader? = null
+
+        fun moduleDir(): File =
+            File(app.noBackupFilesDir, "vpm/modules/$id/$digest")
         var environment: Environment? = null
         var taskScope: ModuleTaskScope? = null
         var ready: Boolean = false
         var foregroundSent: Boolean = false
     }
 
+    internal val fonts = VpmFonts()
+    internal val settings = VpmSettings()
     private val records = LinkedHashMap<String, Record>()
+
+    /**
+     * 已创建引擎的无锁快照。normalizeConfig/clearEngines 可能在配置加载线程
+     * 被调用，而生命周期线程持锁等待配置激活完成，走快照避免死锁。
+     */
+    @Volatile
+    private var engineSnapshot: List<Triple<String, CrawlerEngine, ClassLoader>> = emptyList()
+
+    internal fun engineSnapshot(): List<Triple<String, CrawlerEngine, ClassLoader>> =
+        engineSnapshot
+
+    private fun dropEngineSnapshot(id: String) {
+        engineSnapshot = engineSnapshot.filterNot { it.first == id }
+    }
     private val sources = LinkedHashMap<String, ModuleSource>()
     private val logRing = ArrayDeque<String>()
     private var hostReady = false
@@ -130,6 +162,8 @@ object VpmRuntime {
             app = application.applicationContext
             loadRegistry()
             publish()
+            runCatching { VpmEngines.register() }
+            runCatching { fonts.restoreCurrent() }
         }
         application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
@@ -408,6 +442,10 @@ object VpmRuntime {
                     record.taskScope?.close()
                     record.taskScope = null
                     removeSourcesLocked(id)
+                    dropEngineSnapshot(id)
+                    VpmEngines.releaseModule(id)
+                    VpmConfigStore.restore(id)
+                    fonts.onModuleGone(id)
                 } else if (record.manifest.lifecycle && hostReady) {
                     if (ensureLoadedLocked(record)) {
                         dispatchInstallLocked(record, record.installedVersionCode)
@@ -444,7 +482,15 @@ object VpmRuntime {
         }
         record.taskScope?.close()
         record.taskScope = null
+        dropEngineSnapshot(record.id)
+        VpmEngines.releaseModule(record.id)
+        if (uninstall) {
+            VpmConfigStore.restore(record.id)
+            fonts.onModuleGone(record.id)
+        }
         record.entry = null
+        record.engine = null
+        record.loader = null
         record.environment = null
         record.ready = false
         record.foregroundSent = false
@@ -453,6 +499,62 @@ object VpmRuntime {
 
     private fun removeSourcesLocked(moduleId: String) {
         sources.keys.removeAll { it.startsWith("$moduleId/") }
+        runCatching {
+            ApiConfig.get().removeModuleSources(VpmEngines.sourceKeyPrefix(moduleId))
+        }
+    }
+
+    // ---- 引擎与记录访问（供 VpmEngines/VpmFonts/VpmConfig） ----
+
+    internal fun recordOf(id: String): Record? = synchronized(lock) { records[id] }
+
+    internal fun enabledRecords(): List<Record> =
+        synchronized(lock) { records.values.filter { it.enabled } }
+
+    /** 已启用模块的引擎（按注册顺序，入口按需加载）。 */
+    internal fun enabledEngines(): List<Triple<String, CrawlerEngine, ClassLoader>> {
+        val targets = synchronized(lock) { records.values.filter { it.enabled } }
+        val result = mutableListOf<Triple<String, CrawlerEngine, ClassLoader>>()
+        for (record in targets) {
+            engineTriple(record)?.let { result += it }
+        }
+        return result
+    }
+
+    /** 已加载模块的引擎（不触发新加载），供 clear/release。 */
+    internal fun loadedEngines(): List<Triple<String, CrawlerEngine, ClassLoader>> {
+        val targets = synchronized(lock) { records.values.filter { it.entry != null } }
+        return targets.mapNotNull { record ->
+            val engine = record.engine
+            val loader = record.loader
+            if (engine != null && loader != null) Triple(record.id, engine, loader) else null
+        }
+    }
+
+    internal fun engineOf(id: String): Pair<CrawlerEngine, ClassLoader>? {
+        val record = synchronized(lock) { records[id] } ?: return null
+        val engine = record.engine
+        val loader = record.loader
+        return if (engine != null && loader != null) engine to loader else null
+    }
+
+    private fun engineTriple(record: Record): Triple<String, CrawlerEngine, ClassLoader>? {
+        synchronized(lock) {
+            if (!record.enabled || records[record.id] !== record) return null
+            if (!ensureLoadedLocked(record)) return null
+            val loader = record.loader ?: return null
+            val cached = record.engine
+            if (cached != null) return Triple(record.id, cached, loader)
+            val engine = runCatching {
+                ModuleCalls.call(loader) { record.entry?.engine() }
+            }.onFailure { log(record.id, "engine() 异常：${it.javaClass.simpleName}") }
+                .getOrNull() ?: return null
+            record.engine = engine
+            engineSnapshot = engineSnapshot.filterNot { it.first == record.id } +
+                Triple(record.id, engine, loader)
+            VpmEngines.noteProxyEngine(record.id, engine)
+            return Triple(record.id, engine, loader)
+        }
     }
 
     // ---- 加载与生命周期 ----
@@ -494,6 +596,7 @@ object VpmRuntime {
             val environment = Environment(record, loader)
             ModuleCalls.call(loader) { entry.attach(environment) }
             record.entry = entry
+            record.loader = loader
             record.environment = environment
             true
         } catch (error: Exception) {
@@ -557,6 +660,10 @@ object VpmRuntime {
             File(VpmRuntime.root(), "modules/${record.id}/${record.digest}/module.vpm")
         override fun host(): HostServices = this
         override fun supports(capability: String): Boolean = capability in SUPPORTED
+        override fun catalog(): CatalogHost = VpmCatalog(record.id)
+        override fun settings(): SettingsHost = VpmRuntime.settings
+        override fun config(): ConfigHost = VpmConfig(record.id)
+        override fun fonts(): FontHost = VpmRuntime.fonts
 
         override fun tasks(): ModuleTasks {
             synchronized(VpmRuntime.lock) {
@@ -601,11 +708,20 @@ object VpmRuntime {
         }
 
         override fun registerSource(source: ModuleSource) {
-            synchronized(VpmRuntime.lock) { VpmRuntime.sources["${source.moduleId}/${source.instanceId}"] = source }
+            synchronized(VpmRuntime.lock) {
+                VpmRuntime.sources["${source.moduleId}/${source.instanceId}"] = source
+            }
+            runCatching { ApiConfig.get().putModuleSource(VpmEngines.toSourceBean(source)) }
+                .onFailure { log(record.id, "站源注册失败：${it.javaClass.simpleName}") }
         }
 
         override fun removeSource(moduleId: String, instanceId: String) {
             synchronized(VpmRuntime.lock) { VpmRuntime.sources.remove("$moduleId/$instanceId") }
+            val key = VpmEngines.sourceKey(
+                ModuleSource(moduleId, instanceId, "", "", "")
+            )
+            runCatching { ApiConfig.get().removeModuleSource(key) }
+            VpmEngines.releaseKey(key)
         }
     }
 }

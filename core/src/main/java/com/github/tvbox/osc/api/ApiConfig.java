@@ -79,6 +79,8 @@ import java.util.regex.Pattern;
 public class ApiConfig {
     private static ApiConfig instance;
     private final LinkedHashMap<String, SourceBean> sourceBeanList;
+    /** VPM 模块注册的账号站源，与配置站源并行合并展示，配置切换不清掉。 */
+    private final LinkedHashMap<String, SourceBean> moduleSourceList = new LinkedHashMap<>();
     private SourceBean mHomeSource;
     private ParseBean mDefaultParse;
     private final List<LiveChannelGroup> liveChannelGroupList;
@@ -214,6 +216,22 @@ public class ApiConfig {
         String apiUrl = Hawk.get(HawkConfig.API_URL, "");
         if (apiUrl.isEmpty()) {
             callback.error("-1");
+            return;
+        }
+        if (apiUrl.startsWith("vpm://")) {
+            // 模块独占配置：内容由 app-mobile 的 VPM 运行时落盘后经桥接读回。
+            ModuleEngineBridge bridge = moduleEngineBridge;
+            String json = bridge == null ? null : bridge.loadModuleConfig(apiUrl);
+            if (json == null || json.trim().isEmpty()) {
+                callback.error("模块配置不可用");
+                return;
+            }
+            try {
+                parseJson(apiUrl, json);
+                callback.success();
+            } catch (Throwable th) {
+                callback.error("模块配置解析失败");
+            }
             return;
         }
         // The script catalog is regenerated at the same URL whenever custom sources change.
@@ -756,6 +774,10 @@ public class ApiConfig {
 
     private void resetConfigData() {
         clearSpiderCache();
+        ModuleEngineBridge bridge = moduleEngineBridge;
+        if (bridge != null) {
+            try { bridge.clearEngines(); } catch (Throwable ignored) {}
+        }
         currentPlaySourceKey = "";
         logo = "";
         sourceBeanList.clear();
@@ -781,6 +803,16 @@ public class ApiConfig {
 
     private static  String jarCache ="true";
     private void parseJson(String apiUrl, String jsonStr) {
+        ModuleEngineBridge bridge = moduleEngineBridge;
+        if (bridge != null && jsonStr != null && !apiUrl.startsWith("node://")
+                && !apiUrl.startsWith("vpm://")) {
+            try {
+                String normalized = bridge.normalizeConfig(jsonStr, apiUrl);
+                if (normalized != null && !normalized.trim().isEmpty()) jsonStr = normalized;
+            } catch (Throwable ignored) {
+                // 模块异常不拖垮配置加载，继续走原解析。
+            }
+        }
         resetConfigData();
         JsonObject infoJson = gson.fromJson(jsonStr, JsonObject.class);
         WebSniffRules.load(infoJson.has("rules") && infoJson.get("rules").isJsonArray()
@@ -1574,6 +1606,18 @@ public class ApiConfig {
             currentPyKey = "";
             return nodeSpiderFactory.create(sourceBean);
         }
+        ModuleEngineBridge bridge = moduleEngineBridge;
+        if (bridge != null) {
+            try {
+                Spider moduleSpider = bridge.createSpider(sourceBean);
+                if (moduleSpider != null) {
+                    currentPyKey = "";
+                    return moduleSpider;
+                }
+            } catch (Throwable ignored) {
+                // 模块引擎异常时继续内置加载器，不弹窗。
+            }
+        }
         if (sourceBean.getApi().endsWith(".js") || sourceBean.getApi().contains(".js?")){
             currentPyKey = "";
             return jsLoader().getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
@@ -1607,6 +1651,48 @@ public class ApiConfig {
 
     public void setNodeSpiderFactory(NodeSpiderFactory factory) {
         this.nodeSpiderFactory = factory;
+    }
+
+    /**
+     * app-mobile 注入的 VPM 模块引擎桥接（core 不依赖 mobile，反向桥接）。
+     * 分发顺序：Node 源 → VPM 模块（supports→create，null 继续）→ 内置 js/py/jar。
+     */
+    public interface ModuleEngineBridge {
+        /** 配置内容归一化，不接管返回 null。 */
+        String normalizeConfig(String content, String sourceUrl);
+
+        /** 按已启用模块顺序分发站源，不接管返回 null。 */
+        Spider createSpider(SourceBean sourceBean);
+
+        /** 配置切换时释放全部模块引擎实例。 */
+        void clearEngines();
+
+        /** 读取 vpm://模块ID/vod 独占配置内容，不可用返回 null。 */
+        String loadModuleConfig(String apiUrl);
+    }
+
+    private volatile ModuleEngineBridge moduleEngineBridge;
+
+    public void setModuleEngineBridge(ModuleEngineBridge bridge) {
+        this.moduleEngineBridge = bridge;
+    }
+
+    /** 注册/更新一个 VPM 模块账号站源（key 由调用方保证稳定唯一）。 */
+    public synchronized void putModuleSource(SourceBean sourceBean) {
+        if (sourceBean == null || sourceBean.getKey().isEmpty()) return;
+        moduleSourceList.put(sourceBean.getKey(), sourceBean);
+        searchSourceBeanList = new ArrayList<>();
+    }
+
+    public synchronized void removeModuleSource(String key) {
+        if (moduleSourceList.remove(key) != null) searchSourceBeanList = new ArrayList<>();
+        if (mHomeSource != null && mHomeSource.getKey().equals(key)) mHomeSource = null;
+    }
+
+    public synchronized void removeModuleSources(String keyPrefix) {
+        boolean changed = moduleSourceList.keySet().removeIf(key -> key.startsWith(keyPrefix));
+        if (changed) searchSourceBeanList = new ArrayList<>();
+        if (mHomeSource != null && mHomeSource.getKey().startsWith(keyPrefix)) mHomeSource = null;
     }
 
     /**
@@ -2017,6 +2103,8 @@ public class ApiConfig {
     }
 
     public SourceBean getSource(String key) {
+        SourceBean moduleSource = moduleSourceList.get(key);
+        if (moduleSource != null) return moduleSource;
         if (!sourceBeanList.containsKey(key)) {
             if ("push_agent".equals(key) || "push_fallback".equals(key)) {
                 SourceBean sourceBean = new SourceBean();
@@ -2082,7 +2170,9 @@ public class ApiConfig {
     private List<SourceBean> copySources() {
         for (int attempt = 0; attempt < 4; attempt++) {
             try {
-                return new ArrayList<>(sourceBeanList.values());
+                ArrayList<SourceBean> merged = new ArrayList<>(sourceBeanList.values());
+                merged.addAll(moduleSourceList.values());
+                return merged;
             } catch (java.util.ConcurrentModificationException | ArrayIndexOutOfBoundsException | NullPointerException ignored) {
                 Thread.yield();
             }
@@ -2096,6 +2186,11 @@ public class ApiConfig {
             LOG.i("echo-第一次getSearchSourceBeanList");
             searchSourceBeanList = new ArrayList<>();
             for (SourceBean bean : sourceBeanList.values()) {
+                if (bean.isSearchable()) {
+                    searchSourceBeanList.add(bean);
+                }
+            }
+            for (SourceBean bean : moduleSourceList.values()) {
                 if (bean.isSearchable()) {
                     searchSourceBeanList.add(bean);
                 }

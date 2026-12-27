@@ -11,6 +11,8 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
@@ -166,7 +168,9 @@ fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -
     val systemHaptics = LocalHapticFeedback.current
     val haptics = if (config.haptics) systemHaptics else NoHaptics
 
-    MaterialTheme(colorScheme = scheme, typography = KoreplayTypography) {
+    val moduleFont by ModuleFontState.family.collectAsState()
+    val typography = remember(moduleFont) { koreplayTypography(moduleFont) }
+    MaterialTheme(colorScheme = scheme, typography = typography) {
         CompositionLocalProvider(
             LocalThemeConfig provides config,
             LocalAccentTones provides tones,
