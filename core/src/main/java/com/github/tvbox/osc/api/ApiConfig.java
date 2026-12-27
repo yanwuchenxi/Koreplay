@@ -1669,6 +1669,27 @@ public class ApiConfig {
 
         /** 读取 vpm://模块ID/vod 独占配置内容，不可用返回 null。 */
         String loadModuleConfig(String apiUrl);
+
+        /**
+         * 本地流代理分发（CrawlerEngine.proxy）：protocol 为 do 参数，
+         * 按已启用模块顺序询问，不接管返回 null，宿主继续原有 jar 链路。
+         */
+        default Object[] proxyLocal(String protocol, Map<String, String> param) {
+            return null;
+        }
+    }
+
+    private Object[] proxyModule(String action, Map<String, String> param) {
+        ModuleEngineBridge bridge = moduleEngineBridge;
+        if (bridge == null || action == null) return null;
+        // js/py/danmu 是宿主既有协议，不交给模块引擎抢占。
+        if ("js".equals(action) || "py".equals(action) || "danmu".equals(action)) return null;
+        try {
+            return bridge.proxyLocal(action, param);
+        } catch (Throwable th) {
+            LOG.e("echo-proxy module error: " + th.getClass().getSimpleName());
+            return null;
+        }
     }
 
     private volatile ModuleEngineBridge moduleEngineBridge;
@@ -1969,7 +1990,8 @@ public class ApiConfig {
                 result = proxyDirect(param);
                 if (result != null) return result;
 
-                return null;
+                // 模块引擎本地流代理（protocol=do），不接管保持原错误流程。
+                return proxyModule(action, param);
             } catch (Throwable th) {
                 LOG.e("echo-proxy siteKey error: " + th.getMessage());
                 return null;
@@ -1999,6 +2021,9 @@ public class ApiConfig {
         if (isApiPy) {
             return pyLoader().proxyInvoke(param, getCurrentPyKey());
         }
+
+        Object[] moduleResult = proxyModule(action, param);
+        if (moduleResult != null) return moduleResult;
 
         return jarLoader().proxyInvoke(param);
     }

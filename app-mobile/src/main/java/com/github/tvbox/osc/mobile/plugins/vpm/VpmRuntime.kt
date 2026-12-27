@@ -24,6 +24,8 @@ import com.fongmi.vodplus.module.ModuleSource
 import com.fongmi.vodplus.module.ModuleTab
 import com.fongmi.vodplus.module.ModuleTasks
 import com.fongmi.vodplus.module.PlaybackSession
+import com.fongmi.vodplus.module.ProxyHost
+import com.fongmi.vodplus.module.VpnRestore
 import com.fongmi.vodplus.module.detail.DetailHost
 import com.fongmi.vodplus.module.detail.DetailSlot
 import com.fongmi.vodplus.module.slot.SlotHost
@@ -104,7 +106,8 @@ class VpmPendingInstall internal constructor(
  * 与 koreplugin 插件系统并行：koreplugin 是鲸落影视自有能力拆分，VPM 是第三方
  * 签名模块包（.vpm）。第二批 2a 接入内容源引擎分发、账号站源、Catalog、
  * Config/Settings、字体服务；2b 接入详情插槽、皮肤/默认首页、内容处理器、
- * 媒体推送、导航/事件/弹窗与桌面入口。代理/VPN 在第三批接入。
+ * 媒体推送、导航/事件/弹窗与桌面入口；第三批接入内部代理、设备 VPN
+ * 与浏览器会话管理。
  */
 object VpmRuntime {
 
@@ -121,6 +124,8 @@ object VpmRuntime {
         "detail.related.tabs", "detail.recommendations", "detail.comment.actions",
         "detail.slots", "detail.playback", "detail.trailer", "detail.content",
         "detail.sheet", "player.surface", "player.music", "artwork.palette",
+        // 第三批新增：设备 VPN 恢复（代理/浏览器为 kind 驱动，无能力名）
+        "vpn.restore",
     )
 
     private const val TAG = "VpmRuntime"
@@ -696,6 +701,10 @@ object VpmRuntime {
             if (record.entry != null) {
                 ModuleCalls.run(id, "onDisable") { record.entry?.onDisable() }
             }
+            // 停用即断开设备 VPN、撤销内部代理路由、关闭浏览器会话。
+            runCatching { VpmVpnService.stop(id) }
+            runCatching { VpmProxy.onModuleStopped(record) }
+            runCatching { VpmBrowser.onModuleStopped(id) }
             record.ready = false
             record.foregroundSent = false
             record.taskScope?.close()
@@ -713,6 +722,7 @@ object VpmRuntime {
             if (ensureLoadedLocked(record)) {
                 dispatchInstallLocked(record, record.installedVersionCode)
                 dispatchReadyLocked(record)
+                runCatching { VpmProxy.onModuleEnabled(record) }
             }
         }
         refreshMediaSources()
@@ -746,6 +756,12 @@ object VpmRuntime {
     }
 
     private fun stopRecordLocked(record: Record, uninstall: Boolean) {
+        // 换包/卸载先断开 VPN 与代理、关闭浏览器会话，再派发入口清理。
+        // 更新换包保留恢复许可与上次成功记录，卸载则全部遗忘。
+        runCatching { VpmVpnService.stop(record.id, clearRestore = uninstall) }
+        if (uninstall) runCatching { VpmVpnPolicy.forget(record.id) }
+        runCatching { VpmProxy.onModuleStopped(record) }
+        runCatching { VpmBrowser.onModuleStopped(record.id) }
         val entry = record.entry
         if (entry != null) {
             if (record.ready || record.enabled) {
@@ -902,6 +918,8 @@ object VpmRuntime {
         if (record.ready) return
         record.ready = true
         ModuleCalls.run(record.id, "onHostReady") { entry.onHostReady() }
+        // 内部代理恢复意愿在宿主就绪后通知模块自行拉起内核。
+        runCatching { VpmProxy.notifyResumeIfWanted(record) }
         if (foreground && !record.foregroundSent) {
             record.foregroundSent = true
             ModuleCalls.run(record.id, "onHostForeground") { entry.onHostForeground() }
@@ -938,6 +956,28 @@ object VpmRuntime {
 
     internal fun manifestOf(id: String): ModuleManifest? =
         synchronized(lock) { records[id]?.manifest }
+
+    /** kind 逗号组合拆分（如 "ui,vpn"），小写去空白。 */
+    internal fun kindTokens(manifest: ModuleManifest): Set<String> =
+        manifest.kind.split(',').map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }.toSet()
+
+    internal fun isForeground(): Boolean = synchronized(lock) { foreground }
+
+    internal fun isCurrentRecord(record: Record): Boolean =
+        synchronized(lock) { records[record.id] === record && record.enabled }
+
+    /** VPN 入口校验：模块已启用、SDK 受支持且 kind 声明 vpn。 */
+    internal fun requireVpnModule(id: String): Record {
+        val record = synchronized(lock) { records[id] }
+            ?: throw IllegalStateException("VPN 模块未启用")
+        if (!record.enabled) throw IllegalStateException("VPN 模块未启用")
+        record.manifest.requireCurrentSdk()
+        if (!kindTokens(record.manifest).contains("vpn")) {
+            throw IllegalArgumentException("模块未声明 VPN 能力")
+        }
+        return record
+    }
 
     /**
      * 设置/取消默认首页皮肤（持久化 prefs，emit home/navigation/modules）。
@@ -1806,6 +1846,22 @@ object VpmRuntime {
         override fun settings(): SettingsHost = VpmRuntime.settings
         override fun config(): ConfigHost = VpmConfig(record.id)
         override fun fonts(): FontHost = VpmRuntime.fonts
+
+        /** SDK 8：仅向声明 proxy 的模块提供宿主代理设置与接管。 */
+        override fun proxy(): ProxyHost {
+            if (!VpmRuntime.kindTokens(record.manifest).contains("proxy")) {
+                throw UnsupportedOperationException("模块未声明 proxy 能力")
+            }
+            return VpmProxy.hostFor(record.id)
+        }
+
+        /** SDK 12：仅恢复已有授权和用户明确允许的设备 VPN。 */
+        override fun vpn(): VpnRestore {
+            if (!VpmRuntime.kindTokens(record.manifest).contains("vpn")) {
+                throw UnsupportedOperationException("模块未声明 vpn 能力")
+            }
+            return VpmVpnRestore(record)
+        }
 
         override fun tasks(): ModuleTasks {
             synchronized(VpmRuntime.lock) {

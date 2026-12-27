@@ -290,17 +290,15 @@ internal class VpmPageHost(
 
     override fun widgets(): PageWidgets = widgets ?: VpmWidgets(activity).also { widgets = it }
 
-    override fun vpn(): VpnControl = object : VpnControl {
-        override fun start(options: Bundle?, accepted: Consumer<Boolean>) {
-            // VPN 在第三批接入；回调拒绝而非抛异常，避免模块点击处理崩溃。
-            message("VPN 将在后续版本支持")
-            runCatching { accepted.accept(false) }
-        }
+    private var vpnControl: VpnControl? = null
 
-        override fun allowRestore(allow: Boolean): Boolean = false
-        override fun stop() {}
-        override fun isRunning(): Boolean = false
-    }
+    override fun vpn(): VpnControl = vpnControl ?: VpmVpnControl(
+        moduleId = moduleId,
+        alive = { !closed && !activity.isDestroyed },
+        visible = { visible && !closed },
+        launch = { intent, result -> launch(intent, result) },
+        message = { message(it) },
+    ).also { vpnControl = it }
 
     override fun launch(intent: Intent, result: Consumer<ExternalResult>) {
         if (closed) {

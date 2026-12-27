@@ -89,6 +89,22 @@ internal object VpmEngines : ApiConfig.ModuleEngineBridge {
 
     override fun loadModuleConfig(apiUrl: String): String? = VpmConfigStore.load(apiUrl)
 
+    /**
+     * 本地流代理分发：protocol 为 /proxy 的 do 参数。按已启用模块顺序
+     * 调用 engine.proxy，返回 null 继续后续模块与宿主 jar 链路；
+     * 参数只透传不落日志（可能含播放地址与令牌）。
+     */
+    override fun proxyLocal(protocol: String, param: MutableMap<String, String>): Array<Any?>? {
+        for ((id, engine, loader) in VpmRuntime.enabledEngines()) {
+            val result = runCatching {
+                ModuleCalls.call(loader) { engine.proxy(protocol, param) }
+            }.onFailure { VpmRuntime.log(id, "engine proxy 异常：${it.javaClass.simpleName}") }
+                .getOrNull()
+            if (result != null) return result
+        }
+        return null
+    }
+
     /** 停用/卸载时释放单个模块的引擎实例。 */
     fun releaseModule(moduleId: String) {
         val (engine, loader) = VpmRuntime.engineOf(moduleId) ?: return
