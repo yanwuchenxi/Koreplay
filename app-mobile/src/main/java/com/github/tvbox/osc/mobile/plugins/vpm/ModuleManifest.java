@@ -96,7 +96,8 @@ public final class ModuleManifest {
     }
 
     private String text(String key) {
-        return json.opt(key) instanceof String value ? value.trim() : "";
+        Object value = json.opt(key);
+        return value instanceof String ? ((String) value).trim() : "";
     }
 
     /** 兼容已安装的旧清单：这些历史地址并非相应模块的项目主页。 */

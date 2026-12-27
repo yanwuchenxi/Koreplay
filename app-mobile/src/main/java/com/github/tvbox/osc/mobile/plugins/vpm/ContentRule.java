@@ -6,29 +6,49 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-public record ContentRule(String module, String id, String route, Set<String> types, Set<String> tags,
-                   Set<String> extensions, Set<String> mimeTypes, boolean hostMusic) {
+public final class ContentRule {
     static final Set<String> BUILTIN = Set.of("video", "music", "novel", "pics", "short", "article");
 
-    ContentRule {
-        types = new HashSet<>(types);
-        types.add(key(id));
-        if (hostMusic && (types.stream().anyMatch(t -> BUILTIN.contains(t) && !t.equals("music"))
-                || !types.contains("music"))) throw new IllegalArgumentException("宿主音乐模式必须声明 music");
+    public final String module, id, route;
+    public final Set<String> types, tags, extensions, mimeTypes;
+    public final boolean hostMusic;
+
+    public ContentRule(String module, String id, String route, Set<String> types, Set<String> tags,
+                       Set<String> extensions, Set<String> mimeTypes, boolean hostMusic) {
+        this.module = module;
+        this.id = id;
+        this.route = route;
+        this.types = new HashSet<>(types);
+        this.types.add(key(id));
+        this.tags = tags;
+        this.extensions = extensions;
+        this.mimeTypes = mimeTypes;
+        this.hostMusic = hostMusic;
+        if (hostMusic && (this.types.stream().anyMatch(t -> BUILTIN.contains(t) && !t.equals("music"))
+                || !this.types.contains("music"))) throw new IllegalArgumentException("宿主音乐模式必须声明 music");
     }
+
+    public String module() { return module; }
+    public String id() { return id; }
+    public String route() { return route; }
+    public Set<String> types() { return types; }
+    public Set<String> tags() { return tags; }
+    public Set<String> extensions() { return extensions; }
+    public Set<String> mimeTypes() { return mimeTypes; }
+    public boolean hostMusic() { return hostMusic; }
 
     static String key(String value) {
         String s = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
         if (s.startsWith("[") && s.endsWith("]")) s = s.substring(1, s.length() - 1);
-        return switch (s) {
-            case "听", "聽", "audio", "mp3" -> "music";
-            case "书", "書", "说", "說" -> "novel";
-            case "画", "畫", "图", "圖", "manga" -> "pics";
-            case "短" -> "short";
-            case "文" -> "article";
-            case "视频" -> "video";
-            default -> s;
-        };
+        switch (s) {
+            case "听": case "聽": case "audio": case "mp3": return "music";
+            case "书": case "書": case "说": case "說": return "novel";
+            case "画": case "畫": case "图": case "圖": case "manga": return "pics";
+            case "短": return "short";
+            case "文": return "article";
+            case "视频": return "video";
+            default: return s;
+        }
     }
 
     Set<String> exclusive() {

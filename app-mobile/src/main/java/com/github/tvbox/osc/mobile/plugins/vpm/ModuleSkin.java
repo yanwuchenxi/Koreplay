@@ -1,7 +1,17 @@
 /* 完整首页由声明和实际首页入口判断。目录分类与框架名称均不决定是否独占。 */
 package com.github.tvbox.osc.mobile.plugins.vpm;
 
-record ModuleSkin(boolean exclusive, boolean bundled) {
+final class ModuleSkin {
+    final boolean exclusive, bundled;
+
+    ModuleSkin(boolean exclusive, boolean bundled) {
+        this.exclusive = exclusive;
+        this.bundled = bundled;
+    }
+
+    boolean exclusive() { return exclusive; }
+    boolean bundled() { return bundled; }
+
     static ModuleSkin resolve(int sdk, String entry, String route, boolean declared, String runtime) {
         boolean home = sdk >= 10 && !entry.isEmpty() && !route.trim().isEmpty();
         boolean bundled = "bundled".equals(runtime);
