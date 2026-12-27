@@ -6,7 +6,10 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 
 /**
  * .vpm 文件打开/分享入口：文件管理器点开或其它应用分享 .vpm 时，
@@ -15,20 +18,19 @@ import androidx.compose.material3.MaterialTheme
 class VpmInstallActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val uri = extractUri(intent)
-        setContent {
-            MaterialTheme {
-                VpmManagerScreen(onBack = { finish() }, initialUri = uri)
-            }
-        }
+        showManager(extractUri(intent))
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val uri = extractUri(intent)
+        showManager(extractUri(intent))
+    }
+
+    private fun showManager(uri: Uri?) {
         setContent {
-            MaterialTheme {
+            val config by ThemeState.config.collectAsStateWithLifecycle()
+            KoreplayTheme(config) {
                 VpmManagerScreen(onBack = { finish() }, initialUri = uri)
             }
         }
