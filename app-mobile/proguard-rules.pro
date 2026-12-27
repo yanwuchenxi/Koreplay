@@ -339,3 +339,9 @@
 # supported-UI pin moves past 1.1.19.
 -keep class androidx.recyclerview.widget.RecyclerView implements androidx.core.view.NestedScrollingChild
 -keep class androidx.recyclerview.widget.LinearLayoutManager implements androidx.recyclerview.widget.RecyclerView$SmoothScroller$ScrollVectorProvider
+# VodPlus VPM SDK consumer rules (sdk/consumer-rules.pro)
+# 外部模块直接链接 SDK，发布版须保留公开符号与共享爬虫契约。
+-keep class com.fongmi.vodplus.module.** { public *; protected *; }
+-keep class com.fongmi.legado.LegadoInteraction** { *; }
+-keep class com.fongmi.legado.LegadoImageRequest { *; }
+-keep class com.github.catvod.** { *; }

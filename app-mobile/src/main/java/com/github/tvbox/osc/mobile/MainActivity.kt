@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     internal val pluginManagerState get() = pluginManager.state
     internal val pluginMarketState get() = pluginMarket.state
     private val marketVisible = MutableStateFlow(false)
+    private val vpmVisible = MutableStateFlow(false)
     internal val pluginMarketVisible = marketVisible.asStateFlow()
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) fileBrowser.chooseTree(uri)
@@ -315,6 +316,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         legacyHomeUpdateDialog?.dismiss()
         legacyHomeUpdateDialog = null
         showingHostManager = true
+        vpmVisible.value = false
         marketVisible.value = openMarket
         pluginManager.refresh()
         pluginMarket.refreshInstalled()
@@ -464,13 +466,18 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         val market by pluginMarket.state.collectAsStateWithLifecycle()
         val manager by pluginManager.state.collectAsStateWithLifecycle()
         val showMarket by marketVisible.collectAsStateWithLifecycle()
+        val showVpm by vpmVisible.collectAsStateWithLifecycle()
         LaunchedEffect(market.operation, market.installedVersions) {
             if (!market.busy) pluginManager.refresh()
         }
         LaunchedEffect(manager.operation, manager.installed) {
             if (!manager.busy) pluginMarket.refreshInstalled()
         }
-        if (showMarket) {
+        if (showVpm) {
+            com.github.tvbox.osc.mobile.plugins.vpm.VpmManagerScreen(
+                onBack = { vpmVisible.value = false },
+            )
+        } else if (showMarket) {
             PluginMarketScreen(
                 state = market,
                 onBack = { marketVisible.value = false; pluginManager.refresh() },
@@ -507,12 +514,14 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                 onDismissMessage = ::dismissPluginMessage, onClose = ::closePluginManagerProcess,
                 availableUpdates = market.updates.associate { it.entryId to it.latestVersion },
                 onOpenMarket = ::openPluginMarket,
+                onOpenVpmModules = { vpmVisible.value = true },
             )
         }
     }
 
     internal fun closePluginManager() {
         marketVisible.value = false
+        vpmVisible.value = false
         if (uiPlugin != null) {
             showingHostManager = false
             _pluginManagerVisible.value = false

@@ -54,6 +54,9 @@ class MobileApp : App() {
         if (ReleaseIntegrity.failure != null) return
         if (!ReleaseIntegrity.initialize(this)) return
         ExecutionGuard.install { ReleaseIntegrity.requireCapability(it) }
+        // VPM 模块运行时与 koreplugin 并行，初始化只读注册表，不主动加载模块入口。
+        runCatching { com.github.tvbox.osc.mobile.plugins.vpm.VpmRuntime.init(this) }
+            .onFailure { Log.e("MobileApp", "vpm runtime init failed", it) }
         if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
             // The installer shares appearance preferences with the optional UI.
             Hawk.init(this).build()
@@ -71,11 +74,19 @@ class MobileApp : App() {
     private val appScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        runCatching { com.github.tvbox.osc.mobile.plugins.vpm.VpmRuntime.onTrimMemory(level) }
+    }
+
     override fun onClientCreate() {
         // 播放流水镜像进运行日志（设置→日志与诊断），否则 MPV/EXO 事件只在诊断报告里
         xyz.doikki.videoplayer.player.PlaybackEventLog.setSink { event ->
             com.github.tvbox.osc.util.LOG.i("播放流水 $event")
         }
+        // 主功能就绪：派发 lifecycle 模块的 onHostReady（仅已启用且声明 lifecycle 者）。
+        runCatching { com.github.tvbox.osc.mobile.plugins.vpm.VpmRuntime.onHostReady() }
+            .onFailure { Log.e("MobileApp", "vpm hostReady failed", it) }
         org.greenrobot.eventbus.EventBus.getDefault().register(this)
         // 本地配置包（clan://）、直播 py 爬虫和 do=py 播放地址都依赖 9978 这个本机服务
         runCatching { ControlManager.get().startServer() }
