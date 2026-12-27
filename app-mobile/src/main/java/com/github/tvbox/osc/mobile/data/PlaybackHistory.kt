@@ -93,7 +93,7 @@ internal object PlaybackHistory {
                     RoomDataManger.insertVodRecord(api, entry.sourceKey, entry)
                     // 跨源共享表双写（开关关时 store 内部直接返回）
                     val ep = episodeNumberOf(entry.watchedEpisodeName.orEmpty())
-                        ?: (entry.watchedEpisodeIndex + 1).takeIf { it > 0 }
+                        ?: 1.takeIf { entry.watchedEpisodeCount == 1 }
                     if (ep != null && entry.playPosition > 0) {
                         SharedHistoryStore.record(
                             WorkIdentity(
@@ -101,9 +101,11 @@ internal object PlaybackHistory {
                                 title = entry.name.orEmpty(),
                                 year = entry.year,
                                 season = seasonOf(entry.name.orEmpty()),
+                                movie = request.segmentMedia?.movie == true,
                             ),
                             SharedProgress(ep, entry.playPosition, entry.totalDuration, System.currentTimeMillis()),
                             request.sharedSourceName.ifBlank { entry.sourceKey.orEmpty() },
+                            SharedHistoryStore.origin(api, entry.sourceKey, entry.id),
                         )
                     }
                 } catch (error: Exception) {

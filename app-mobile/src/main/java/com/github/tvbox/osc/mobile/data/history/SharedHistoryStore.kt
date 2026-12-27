@@ -22,6 +22,8 @@ data class SharedHistoryEntry(
     val progress: SharedProgress,
     val sourceName: String,
     val strong: Boolean,
+    val origin: String = "",
+    val tmdbKey: String? = null,
 )
 
 /**
@@ -33,16 +35,18 @@ object SharedHistoryStore {
     private const val MAX_ENTRIES = 500
     private val lock = Any()
 
-    fun record(identity: WorkIdentity, progress: SharedProgress, sourceName: String) {
+    fun record(identity: WorkIdentity, progress: SharedProgress, sourceName: String, origin: String = "") {
         if (!SharedHistoryPrefs.enabled || progress.episode <= 0) return
         synchronized(lock) {
             val table = load()
             val strongKey = identity.strongKey
-            val keys = listOfNotNull(strongKey, identity.weakKey)
+            val keys = listOfNotNull(strongKey, identity.weakKey.takeIf { normalizeTitle(identity.title).isNotEmpty() })
             for (key in keys) {
                 val old = table[key]?.progress
                 val merged = mergeProgress(old, progress) ?: continue
-                table[key] = SharedHistoryEntry(merged, sourceName, key == strongKey)
+                if (merged === progress) {
+                    table[key] = SharedHistoryEntry(progress, sourceName, key == strongKey, origin, strongKey)
+                }
             }
             if (table.size > MAX_ENTRIES) {
                 table.entries.sortedBy { it.value.progress.updatedAt }
@@ -62,13 +66,32 @@ object SharedHistoryStore {
             if (isRejected(identity)) return null
             val weak = table[identity.weakKey] ?: return null
             val entry = fresh(weak) ?: return null
+            if (entry.tmdbKey != null && identity.strongKey != null && entry.tmdbKey != identity.strongKey) return null
             // 已确认过的弱身份升级为强身份行为
             return if (isConfirmed(identity)) entry.copy(strong = true) else entry
         }
     }
 
+    fun remove(api: String, source: String? = null, id: String? = null) {
+        synchronized(lock) {
+            val table = load()
+            val prefix = "${api.length}:$api:"
+            val changed = table.entries.removeAll {
+                if (source == null) it.value.origin.startsWith(prefix)
+                else it.value.origin == origin(api, source, id.orEmpty())
+            }
+            if (changed) save(table)
+        }
+    }
+
+    fun origin(api: String, source: String, id: String) = "${api.length}:$api:${source.length}:$source:$id"
+
     fun clear() {
-        synchronized(lock) { Hawk.delete(KEY) }
+        synchronized(lock) {
+            Hawk.delete(KEY)
+            Hawk.delete(KEY_CONFIRMED)
+            Hawk.delete(KEY_REJECTED)
+        }
     }
 
     private const val KEY_CONFIRMED = "mobileSharedHistoryConfirmed"
@@ -121,6 +144,8 @@ object SharedHistoryStore {
                     ),
                     sourceName = o.optString("src"),
                     strong = o.optBoolean("strong"),
+                    origin = o.optString("origin"),
+                    tmdbKey = o.optString("tmdb").ifBlank { null },
                 )
             }
         }
@@ -138,6 +163,8 @@ object SharedHistoryStore {
                     .put("dur", e.progress.durationMs)
                     .put("at", e.progress.updatedAt)
                     .put("src", e.sourceName)
+                    .put("origin", e.origin)
+                    .put("tmdb", e.tmdbKey)
                     .put("strong", e.strong),
             )
         }

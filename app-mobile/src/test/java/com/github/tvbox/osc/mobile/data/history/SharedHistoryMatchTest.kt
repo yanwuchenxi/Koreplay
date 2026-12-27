@@ -6,6 +6,17 @@ import org.junit.Test
 
 class SharedHistoryMatchTest {
 
+    @Test fun avoidAmbiguousEpisodesAndIdentities() {
+        assertEquals(21, seasonOf("第二十一季"))
+        assertEquals(2, seasonOf("庆余年S02E03"))
+        val progress = SharedProgress(1, 5000, 60000, 1)
+        assertNull(locateEpisode(listOf("花絮", "正片"), progress))
+        assertNull(locateEpisode(listOf("第1集", "EP01"), progress))
+        assertEquals(1, locateEpisode(listOf("第1集预告", "第1集"), progress))
+        assertEquals(0, locateEpisode(listOf("正片"), progress))
+        assertEquals("tmdb:movie:123", WorkIdentity(123, "电影", movie = true).strongKey)
+    }
+
     @Test fun seasonParsing() {
         assertEquals(2, seasonOf("庆余年 第二季"))
         assertEquals(12, seasonOf("庆余年 第十二季"))

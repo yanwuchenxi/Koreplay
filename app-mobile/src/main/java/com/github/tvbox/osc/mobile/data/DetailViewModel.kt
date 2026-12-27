@@ -152,12 +152,23 @@ class DetailViewModel : ViewModel() {
 
     /** 弱身份续播提示被点击确认：学习绑定，之后自动续播。 */
     fun confirmSharedResume() {
-        pendingSharedIdentity?.let { SharedHistoryStore.confirmWeak(it) }
+        val identity = pendingSharedIdentity ?: return
+        val state = _state.value
+        SharedHistoryStore.confirmWeak(identity)
+        pendingResumeEpisode = state.sharedResumeEpisode
+        pendingResumeSource = state.sourceIndex
+        pendingResumePosition = state.sharedResumePositionMs
+        dismissSharedResume()
+        play(pendingResumeEpisode)
     }
 
     /** 弱身份续播提示被否认：记住并隐藏提示。 */
     fun rejectSharedResume() {
         pendingSharedIdentity?.let { SharedHistoryStore.rejectWeak(it) }
+        dismissSharedResume()
+    }
+
+    private fun dismissSharedResume() {
         pendingSharedIdentity = null
         _state.update { it.copy(sharedResumeHint = "", sharedResumeEpisode = -1, sharedResumePositionMs = 0L) }
     }
@@ -441,9 +452,11 @@ class DetailViewModel : ViewModel() {
                         tmdbId = tmdbInfo?.tmdbId?.toLong(),
                         title = video.name.orEmpty().ifEmpty { openingItem?.name.orEmpty() },
                         year = video.year,
-                        season = seasonOf(video.name.orEmpty()),
+                        season = seasonOf(video.name.orEmpty().ifEmpty { openingItem?.name.orEmpty() }),
+                        movie = tmdbInfo?.isMovie == true,
                     )
-                    val shared = SharedHistoryStore.lookup(identity)
+                    val shared = withContext(Dispatchers.IO) { SharedHistoryStore.lookup(identity) }
+                    if (requestId != detailRequestId) return@launch
                     val located = shared?.let {
                         locateEpisode(episodes.map { e -> e.name }, it.progress)
                     }
@@ -679,6 +692,7 @@ class DetailViewModel : ViewModel() {
     fun selectSource(index: Int) {
         if (index !in _state.value.sources.indices) return
         if (index == _state.value.sourceIndex) return
+        if (pendingSharedIdentity != null) dismissSharedResume()
         val previous = _state.value
         ++playRequestId
         playJob?.cancel()
@@ -1083,12 +1097,10 @@ class DetailViewModel : ViewModel() {
             try {
                 // 续播：只有要起的这一集正好是进页面时从 Room 恢复的那一集，才带起播定位，
                 // 用一次即清，手动切集不会带着旧进度。
-                val resumeAt = when {
-                    pendingResumeSource == current.sourceIndex && pendingResumeEpisode == episodeIndex ->
-                        pendingResumePosition
-                    // 弱身份续播提示被点击时带上共享进度
-                    current.sharedResumeEpisode == episodeIndex -> current.sharedResumePositionMs
-                    else -> 0L
+                val resumeAt = if (pendingResumeSource == current.sourceIndex && pendingResumeEpisode == episodeIndex) {
+                    pendingResumePosition
+                } else {
+                    0L
                 }
 
                 // 优先消费 L1/L2 预加载结果（或合并在途解析请求）
