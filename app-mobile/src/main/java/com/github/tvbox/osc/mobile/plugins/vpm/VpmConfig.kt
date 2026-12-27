@@ -167,7 +167,7 @@ internal class VpmConfig(private val moduleId: String) : ConfigHost {
                     .put("type", source.type)
                     .put("hidden", source.hide == 1)
                     .put("searchable", source.isSearchable)
-                    .put("filterable", source.isFilterable != 0)
+                    .put("filterable", source.filterable != 0)
                     .put("localTag", "")
                     .put("current", source.key == homeKey)
             )

@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-record ContentRule(String module, String id, String route, Set<String> types, Set<String> tags,
+public record ContentRule(String module, String id, String route, Set<String> types, Set<String> tags,
                    Set<String> extensions, Set<String> mimeTypes, boolean hostMusic) {
     static final Set<String> BUILTIN = Set.of("video", "music", "novel", "pics", "short", "article");
 

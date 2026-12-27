@@ -28,7 +28,16 @@
         <activity
             android:name=".plugins.vpm.VpmPageActivity"
             android:exported="false"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- VPM 内嵌页 launch/permissions 结果中转（透明，无界面） -->
+        <activity
+            android:name=".plugins.vpm.VpmResultActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name=".MainActivity"

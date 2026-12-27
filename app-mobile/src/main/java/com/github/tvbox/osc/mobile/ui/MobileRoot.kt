@@ -81,6 +81,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -205,6 +206,15 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.ui.viewinterop.AndroidView
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmEvents
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmMenu
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmRuntime
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmUiBridge
+import com.github.tvbox.osc.mobile.ui.detail.vpmActivity
+import com.github.tvbox.osc.mobile.ui.detail.vpmLog
+import org.json.JSONObject
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -223,6 +233,9 @@ private class Tab private constructor(
     val activeIcon: ImageVector,
     val order: Int,
     val extension: com.github.tvbox.osc.mobile.extension.NavTab? = null,
+    /** VPM 模块 tab：点击打开模块页，不切换宿主 Tab。 */
+    val vpmModuleId: String? = null,
+    val vpmRoute: String? = null,
 ) {
     override fun equals(other: Any?) = other is Tab && other.key == key
     override fun hashCode() = key.hashCode()
@@ -236,6 +249,20 @@ private class Tab private constructor(
 
         fun of(tab: com.github.tvbox.osc.mobile.extension.NavTab) =
             Tab("ext:" + tab.id, tab.label, tab.icon, tab.activeIcon, tab.order, tab)
+
+        /**
+         * VPM 模块 tab。ModuleTab.iconPath 是 24×24 Android Path，
+         * 无法直接转 Compose 图标，统一用 Extension 图标占位。
+         */
+        fun vpm(moduleId: String, tab: com.fongmi.vodplus.module.ModuleTab) = Tab(
+            key = "vpm:$moduleId:${tab.id}",
+            label = tab.title,
+            icon = Icons.Rounded.Extension,
+            activeIcon = Icons.Rounded.Extension,
+            order = 50,
+            vpmModuleId = moduleId,
+            vpmRoute = tab.route,
+        )
 
         /** 本体自带 + 已装扩展的全部 tab，按 order 排 */
         val all: List<Tab> by lazy {
@@ -290,6 +317,37 @@ fun MobileRoot() {
     val scope = rememberCoroutineScope()
     val backupActions = com.github.tvbox.osc.mobile.ui.settings.rememberBackupActions()
     val navigationConfig = LocalThemeConfig.current.navigation
+
+    // ---- VPM（无模块时全部为空/关闭，界面与原来一致）----
+    var vpmModuleRevision by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) {
+        val listener = runCatching {
+            VpmRuntime.addModuleListener { vpmModuleRevision++ }
+        }.onFailure { vpmLog("addModuleListener failed", it) }.getOrNull()
+        onDispose { runCatching { listener?.close() } }
+    }
+    val vpmDefaultHomeId by VpmRuntime.defaultHomeId.collectAsStateWithLifecycle()
+    // 桌面「原始首页」一次性跳过皮肤：每个默认首页只消费一次。
+    var vpmOriginalHomeOnce by remember(vpmDefaultHomeId) {
+        mutableStateOf(
+            runCatching { VpmRuntime.consumeOriginalHomeOnce() }
+                .onFailure { vpmLog("consumeOriginalHomeOnce failed", it) }
+                .getOrDefault(false),
+        )
+    }
+    var vpmSkinFailed by remember(vpmDefaultHomeId, vpmModuleRevision) { mutableStateOf(false) }
+    val vpmModuleTabs = remember(vpmModuleRevision) {
+        runCatching { VpmRuntime.moduleTabs() }
+            .onFailure { vpmLog("moduleTabs failed", it) }
+            .getOrDefault(emptyList())
+    }
+    val vpmTabEntries = remember(vpmModuleTabs) {
+        vpmModuleTabs.map { (moduleId, tab) -> Tab.vpm(moduleId, tab) }
+    }
+    var showVpmEntries by remember { mutableStateOf(false) }
+    var vpmLongPressTarget by remember {
+        mutableStateOf<Pair<VodItem, List<VpmMenu>>?>(null)
+    }
 
     var page by remember { mutableStateOf(Page.Tabs) }
     // 每页的 rememberSaveable 状态（列表滚动位置等）：切换 page 后是否保留记忆。
@@ -420,6 +478,22 @@ fun MobileRoot() {
         }
     }
     val configurationReady by homeVm.configurationReady.collectAsStateWithLifecycle()
+    // VPM：目录加载态与 site/config 事件（跳过首帧，只报变化）。
+    LaunchedEffect(configurationReady) {
+        VpmUiBridge.setCatalogLoading(!configurationReady)
+    }
+    var vpmLastSite by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(homeState.sourceKey) {
+        val last = vpmLastSite
+        vpmLastSite = homeState.sourceKey
+        if (last != null && last != homeState.sourceKey) VpmEvents.emit("site")
+    }
+    var vpmLastConfigReady by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(configurationReady) {
+        val last = vpmLastConfigReady
+        vpmLastConfigReady = configurationReady
+        if (last == false && configurationReady) VpmEvents.emit("config")
+    }
     // 缓存：内存吃紧时放掉内存层、轮播素材预读；首页起来后再做每天一次的维护
     LaunchedEffect(Unit) {
         com.github.tvbox.osc.mobile.cache.CacheCenter.install(context)
@@ -494,6 +568,9 @@ fun MobileRoot() {
             runCatching { entry.extension?.visible() ?: true }.getOrDefault(false)
         NavigationItem(entry.key, entry.label, entry.icon, entry.activeIcon, available,
             if (available) null else if (entry == Tab.ShortDrama) "添加短剧站源后可用" else "请先启用对应插件功能")
+    } + vpmTabEntries.map { entry ->
+        // VPM 模块 tab：图标用 Extension 占位（iconPath 无法转 Compose 图标），点击打开模块页。
+        NavigationItem(entry.key, entry.label, entry.icon, entry.activeIcon, available = true)
     } + com.github.tvbox.osc.mobile.ui.navigation.libraryNavigationItems()
     LaunchedEffect(configurationReady, navigationItems.map { it.key to it.available }) {
         if (configurationReady && !startupNavigationResolved) {
@@ -785,6 +862,21 @@ fun MobileRoot() {
         }
     }
 
+    /**
+     * 长按菜单：有 VPM menus("vod") 时弹窗（快搜 + 各模块菜单），
+     * 无模块菜单时保持原快搜行为。
+     */
+    val onItemLongPress: (VodItem) -> Unit = { item ->
+        val menus = runCatching { VpmRuntime.menus("vod") }
+            .onFailure { vpmLog("menus(vod) failed", it) }
+            .getOrDefault(emptyList())
+        if (menus.isEmpty()) {
+            openQuickSearch(item)
+        } else {
+            vpmLongPressTarget = item to menus
+        }
+    }
+
     /** 点站内小窗：回到同一个详情页，不重新解析、不重新起播。 */
     val expandGlobalMini: () -> Unit = {
         val tmdbOwner = tmdbInline.owner
@@ -900,6 +992,46 @@ fun MobileRoot() {
         }
     }
 
+    /**
+     * VPM 内容处理器条目 JSON。宿主 VodItem 不携带 vod_player/vod_mime/vod_extra，
+     * 这里只能给空值，匹配主要靠 siteTag 里的站源类型标签（如 [听]/[书]）
+     * 与标题后缀；selection 不含播放地址与凭据。
+     */
+    fun vpmItemJson(item: VodItem): JSONObject {
+        val sourceKey = item.sourceKey.ifEmpty { homeState.sourceKey }
+        val sourceName = com.github.tvbox.osc.api.ApiConfig.get()
+            .getSource(sourceKey)?.name ?: homeState.sourceName
+        return JSONObject()
+            .put("site", sourceKey)
+            .put("id", item.id)
+            .put("title", item.name)
+            .put("name", item.name)
+            .put("poster", item.pic)
+            .put("pic", item.pic)
+            .put("year", if (item.year > 0) item.year.toString() else item.yearText)
+            .put("type", item.type)
+            .put("tag", item.tag)
+            .put("vod_player", "")
+            .put("vod_mime", "")
+            .put("siteTag", listOf(sourceName, item.tag).filter { it.isNotBlank() }.joinToString(" "))
+    }
+
+    /** 命中内容处理器并成功打开时返回 true；无模块/未命中/打开失败都走原分发。 */
+    fun tryOpenVpmContent(item: VodItem): Boolean {
+        return runCatching {
+            val json = vpmItemJson(item)
+            if (VpmRuntime.matchContent(json) == null) return false
+            // 队列只在条目来自当前首页列表时附带（音乐选曲等），上限 100 条。
+            val queue = homeState.items
+                .takeIf { list -> list.any { it.id == item.id && it.sourceKey == item.sourceKey } }
+                ?.take(100)
+                ?.map { vpmItemJson(it) }
+                ?: emptyList()
+            VpmRuntime.openContent(context, json, queue)
+        }.onFailure { vpmLog("content handler dispatch failed", it) }
+            .getOrDefault(false)
+    }
+
     /** onFolder 决定文件夹条目在哪下钻：首页分类列表里原地进，其它列表新开一层 */
     fun openVodItem(
         item: VodItem,
@@ -964,6 +1096,9 @@ fun MobileRoot() {
             item.id.contains("msearch:") ||
                 com.github.tvbox.osc.api.ApiConfig.get()
                     .getSource(item.sourceKey)?.indexs == 1 -> openQuickSearch(item)
+            // VPM 内容处理器：folder/action/msearch 已在上方优先处理，
+            // 命中处理器时不再进详情/TMDB 分发。
+            tryOpenVpmContent(item) -> Unit
             else -> {
                 android.util.Log.i("MobileVodClick", "dispatch=detail-request id=${item.id} name=${item.name}")
                 // TMDB 匹配链：未配置/关闭时直接 VOD 详情
@@ -992,6 +1127,342 @@ fun MobileRoot() {
     }
 
     val openItem: (VodItem) -> Unit = { openVodItem(it) }
+
+    // ---- VPM 皮肤首页状态 ----
+    val vpmSkinNavMode = remember(vpmDefaultHomeId, vpmModuleRevision) {
+        val id = vpmDefaultHomeId ?: return@remember "default"
+        runCatching { VpmRuntime.homeNavigationMode(id) }
+            .onFailure { vpmLog("homeNavigationMode failed", it) }
+            .getOrDefault("default")
+    }
+    val vpmSkinActive = vpmDefaultHomeId != null && !vpmOriginalHomeOnce &&
+        !vpmSkinFailed && page == Page.Tabs && tab == Tab.Home
+    val vpmHideNavForSkin = vpmSkinActive &&
+        (vpmSkinNavMode == "custom" || vpmSkinNavMode == "immersive")
+
+    // ---- VPM bridge Host：模块导航/弹窗请求落到宿主页面 ----
+    fun vpmGoTab(target: Tab) {
+        tmdbStack = emptyList()
+        tab = target
+        navForward = true
+        page = Page.Tabs
+    }
+    fun vpmGoPage(target: Page) {
+        tmdbStack = emptyList()
+        navForward = true
+        page = target
+    }
+    val vpmHostImpl = object : VpmUiBridge.Host {
+        override fun openDetail(sourceKey: String, id: String, title: String, poster: String) {
+            if (id.isBlank()) {
+                openSearch(title)
+                return
+            }
+            tmdbStack = emptyList()
+            openVodDetail(
+                VodItem(
+                    id = id,
+                    name = title,
+                    pic = poster,
+                    note = "",
+                    year = 0,
+                    type = "",
+                    area = "",
+                    sourceKey = sourceKey.ifEmpty { homeState.sourceKey },
+                    tag = "",
+                ),
+            )
+        }
+
+        override fun playUrl(url: String, title: String) {
+            if (url.isBlank()) return
+            openPlaybackItem(
+                VodItem(
+                    id = url,
+                    name = title.ifBlank { "推送播放" },
+                    pic = "",
+                    note = "",
+                    year = 0,
+                    type = "",
+                    area = "",
+                    sourceKey = com.github.tvbox.osc.api.ApiConfig.get().pushSourceBean.key,
+                    tag = "",
+                ),
+            )
+        }
+
+        override fun openEntry(id: String): Boolean {
+            return when {
+                id == "host.home" || id == "host.vod" -> {
+                    vpmGoTab(Tab.Home)
+                    true
+                }
+                id == "host.live" -> {
+                    vpmGoTab(Tab.Channel)
+                    true
+                }
+                id == "host.settings" -> {
+                    vpmGoTab(Tab.Settings)
+                    true
+                }
+                id == "host.search" -> {
+                    vpmGoPage(Page.Search)
+                    true
+                }
+                id == "host.history" -> {
+                    libraryVm.loadHistory()
+                    vpmGoPage(Page.History)
+                    true
+                }
+                id == "host.favorites" -> {
+                    libraryVm.loadFavorites()
+                    vpmGoPage(Page.Favorite)
+                    true
+                }
+                id == "host.modules" -> {
+                    val host = activity as? MainActivity ?: return false
+                    host.openVpmModules()
+                    true
+                }
+                // 本地文件入口即推送弹窗里的本地视频选择。
+                id == "host.files" -> {
+                    showPush = true
+                    true
+                }
+                id == "host.custom" || id == "host.lab" -> false
+                id == "host.reset" -> {
+                    runCatching { VpmRuntime.setDefaultHome(null, false) }
+                        .onFailure { vpmLog("setDefaultHome(null) failed", it) }
+                    vpmOriginalHomeOnce = false
+                    vpmGoTab(Tab.Home)
+                    true
+                }
+                id == "host.exit" -> {
+                    val host = activity ?: return false
+                    // MainActivity.finish() 被虚拟详情语义拦截，退出走 finishFromUserBack。
+                    if (host is MainActivity) host.finishFromUserBack() else host.finish()
+                    true
+                }
+                id.startsWith("module:") -> {
+                    val rest = id.removePrefix("module:")
+                    val moduleId = rest.substringBeforeLast(':')
+                    val tabId = rest.substringAfterLast(':')
+                    val tabs = runCatching { VpmRuntime.moduleTabs() }
+                        .getOrDefault(vpmModuleTabs)
+                    val found = tabs.firstOrNull { it.first == moduleId && it.second.id == tabId }
+                        ?: return false
+                    runCatching {
+                        VpmRuntime.openModulePage(context, moduleId, found.second.route)
+                    }.onFailure { vpmLog("openModulePage entry failed", it) }
+                        .isSuccess
+                }
+                else -> false
+            }
+        }
+
+        override fun showAll() {
+            showVpmEntries = true
+        }
+
+        override fun showDialog(name: String): Boolean {
+            return when {
+                name == "vod.config" || name == "vod.edit" || name == "vod.history" -> {
+                    apiVm.refresh()
+                    vpmGoPage(Page.ApiList)
+                    true
+                }
+                name == "live.config" || name == "live.edit" ||
+                    name == "live.history" || name == "live.sources" -> {
+                    vpmGoPage(Page.LiveConfig)
+                    true
+                }
+                name.startsWith("theme.") -> {
+                    vpmGoPage(Page.ThemeSetting)
+                    true
+                }
+                name == "settings.player" || name == "settings.speed" -> {
+                    vpmGoPage(Page.PlaybackSetting)
+                    true
+                }
+                name == "navigation.bottom" -> {
+                    vpmGoPage(Page.NavigationSetting)
+                    true
+                }
+                name == "play.link" -> {
+                    showPush = true
+                    true
+                }
+                // 站源选择弹窗在 HomeScreen 内部，无外部开关：切回首页并返回已接手。
+                name == "vod.sites" || name == "vod.siteSettings" -> {
+                    vpmGoTab(Tab.Home)
+                    true
+                }
+                name.startsWith("wall.") -> {
+                    vpmGoPage(Page.WallpaperSetting)
+                    true
+                }
+                name == "remote" || name == "remote.settings" -> false
+                // 点播配置多线路无独立面板。
+                name == "vod.routes" -> false
+                name.startsWith("detail.") ->
+                    VpmUiBridge.detailDialogHandler?.invoke(name) ?: false
+                else -> false
+            }
+        }
+
+        override fun openLive(group: String, channel: String): Boolean {
+            // LiveScreen 无外部选频道入口：切到频道页，频道名暂不定位。
+            vpmGoTab(Tab.Channel)
+            return true
+        }
+
+        override fun openSearch(keyword: String) {
+            searchVm.onInput(keyword)
+            if (keyword.isNotBlank()) searchVm.search(keyword)
+            vpmGoPage(Page.Search)
+        }
+
+        override fun currentEntry(): String = when (page) {
+            Page.Search -> "host.search"
+            Page.History -> "host.history"
+            Page.Favorite -> "host.favorites"
+            Page.Tabs -> when (tab) {
+                Tab.Home -> "host.home"
+                Tab.Channel -> "host.live"
+                Tab.Settings -> "host.settings"
+                else -> "host.vod"
+            }
+            Page.ApiList, Page.LiveConfig, Page.ThemeSetting, Page.RfwTheme,
+            Page.NavigationSetting, Page.PlaybackSetting, Page.WallpaperSetting,
+            Page.WallpaperLibrary, Page.DanmakuStyleSetting, Page.AiSubtitle,
+            Page.EpisodeRuleSetting, Page.TmdbConfig, Page.TmdbSourceMatch,
+            Page.ShortDramaSources, Page.Changelog, Page.Contributors,
+            Page.CacheManage, Page.LogSettings, Page.BackupSync -> "host.settings"
+            else -> "host.vod"
+        }
+    }
+    val latestVpmHost by rememberUpdatedState(vpmHostImpl)
+    DisposableEffect(Unit) {
+        val host = object : VpmUiBridge.Host {
+            override fun openDetail(sourceKey: String, id: String, title: String, poster: String) =
+                latestVpmHost.openDetail(sourceKey, id, title, poster)
+            override fun playUrl(url: String, title: String) =
+                latestVpmHost.playUrl(url, title)
+            override fun openEntry(id: String): Boolean = latestVpmHost.openEntry(id)
+            override fun showAll() = latestVpmHost.showAll()
+            override fun showDialog(name: String): Boolean = latestVpmHost.showDialog(name)
+            override fun openLive(group: String, channel: String): Boolean =
+                latestVpmHost.openLive(group, channel)
+            override fun openSearch(keyword: String) = latestVpmHost.openSearch(keyword)
+            override fun currentEntry(): String = latestVpmHost.currentEntry()
+        }
+        VpmUiBridge.register(host)
+        onDispose { VpmUiBridge.unregister(host) }
+    }
+
+    // ---- VPM 音乐状态/控制：audioOnly 会话上报，控制映射回全局会话 ----
+    val vpmMusicSession = globalPlayer.session
+    LaunchedEffect(
+        vpmMusicSession,
+        vpmMusicSession?.audioOnly,
+        vpmMusicSession?.playing,
+        vpmMusicSession?.title,
+        vpmMusicSession?.singer,
+        vpmMusicSession?.mediaPoster,
+        detailState.episodeIndex,
+        detailState.currentSource?.episodes?.size,
+    ) {
+        val session = vpmMusicSession
+        if (session == null || !session.audioOnly) {
+            VpmUiBridge.updateMusicState(
+                VpmUiBridge.MusicState(
+                    active = false, playing = false, title = "", artist = "",
+                    artwork = "", index = -1, position = 0L, duration = 0L, queueSize = 0,
+                ),
+            )
+        } else {
+            VpmUiBridge.updateMusicState(
+                VpmUiBridge.MusicState(
+                    active = true,
+                    playing = session.playing,
+                    title = session.title,
+                    artist = session.singer,
+                    artwork = session.mediaPoster,
+                    index = detailState.episodeIndex,
+                    position = session.position,
+                    duration = session.duration,
+                    queueSize = detailState.currentSource?.episodes?.size ?: 0,
+                ),
+            )
+        }
+    }
+    // 播放进度单独跟随，避免位置变化触发整组状态重算。
+    LaunchedEffect(vpmMusicSession, vpmMusicSession?.audioOnly) {
+        val session = vpmMusicSession ?: return@LaunchedEffect
+        if (!session.audioOnly) return@LaunchedEffect
+        snapshotFlow { session.position to session.duration }.collect { (position, duration) ->
+            val current = VpmUiBridge.musicState.value
+            if (current.active) {
+                VpmUiBridge.updateMusicState(
+                    current.copy(position = position, duration = duration),
+                )
+            }
+        }
+    }
+    val vpmMusicControls = object : VpmUiBridge.MusicControls {
+        override fun toggle() {
+            globalPlayer.session?.togglePlay()
+        }
+
+        override fun previous() {
+            val index = detailVm.state.value.episodeIndex
+            if (index > 0) detailVm.play(index - 1)
+        }
+
+        override fun next() {
+            val state = detailVm.state.value
+            val count = state.currentSource?.episodes?.size ?: 0
+            if (state.episodeIndex in 0 until count - 1) {
+                detailVm.play(state.episodeIndex + 1)
+            }
+        }
+
+        override fun seek(ms: Long) {
+            globalPlayer.session?.seekTo(ms)
+        }
+
+        override fun select(index: Int) {
+            val count = detailVm.state.value.currentSource?.episodes?.size ?: 0
+            if (index in 0 until count) detailVm.play(index)
+        }
+
+        override fun stop() {
+            globalPlayer.session?.pause()
+            if (page != Page.Detail) {
+                globalPlayer.close()
+                detailVm.close(keepPlayback = false)
+            }
+        }
+    }
+    val latestVpmMusicControls by rememberUpdatedState(vpmMusicControls)
+    DisposableEffect(Unit) {
+        val controls = object : VpmUiBridge.MusicControls {
+            override fun toggle() = latestVpmMusicControls.toggle()
+            override fun previous() = latestVpmMusicControls.previous()
+            override fun next() = latestVpmMusicControls.next()
+            override fun seek(ms: Long) = latestVpmMusicControls.seek(ms)
+            override fun select(index: Int) = latestVpmMusicControls.select(index)
+            override fun stop() = latestVpmMusicControls.stop()
+        }
+        VpmUiBridge.musicControls = controls
+        onDispose {
+            if (VpmUiBridge.musicControls === controls) {
+                VpmUiBridge.musicControls = null
+            }
+        }
+    }
+    // VPM 音乐胶囊/小窗布局（player.music）：应用到站内小窗。
+    val vpmMiniLayout by VpmUiBridge.miniLayout.collectAsStateWithLifecycle()
 
     /** 关配置中心时重新拉 /config：页面里改了站点开关/排序要立刻反映到源列表 */
     val closeNodeWebview: () -> Unit = {
@@ -1079,6 +1550,11 @@ fun MobileRoot() {
         }
     }
 
+    // VPM 皮肤首页根页返回：显示全部入口弹窗，而不是退出应用。
+    BackHandler(enabled = vpmSkinActive && tmdbStack.isEmpty() && !showVpmEntries) {
+        showVpmEntries = true
+    }
+
     androidx.compose.runtime.CompositionLocalProvider(
         com.github.tvbox.osc.mobile.extension.LocalExtensionNavigator provides extensionNavigator,
         LocalHazeState provides hazeState,
@@ -1121,7 +1597,9 @@ fun MobileRoot() {
                 val density = LocalDensity.current
                 val imeVisible = WindowInsets.ime.getBottom(density) > 0
                 val showNav = !liveFullscreen && tab != Tab.ShortDrama && !imeVisible &&
-                    !(homeSubPage && tab == Tab.Home) && !hideAppNavigation
+                    !(homeSubPage && tab == Tab.Home) && !hideAppNavigation &&
+                    // VPM 皮肤 custom/immersive 导航：隐藏宿主底栏，皮肤自行绘制。
+                    !vpmHideNavForSkin
                 val endRail = customNav && navigationConfig.railOnRight
                 val railSize = if (customNav) navigationConfig.railWidthDp.dp else NavRailWidth
                 val railInset = if (shellLandscape && showNav && !endRail) railSize + safeStartInset(ignoreVisibility = true) else 0.dp
@@ -1164,6 +1642,15 @@ fun MobileRoot() {
                 }
                 val selectNavigation: (String) -> Unit = { key ->
                     startupNavigationResolved = true
+                    // VPM 模块 tab：打开模块页，不切换宿主 Tab。
+                    val vpmEntry = vpmTabEntries.firstOrNull { it.key == key }
+                    if (vpmEntry?.vpmModuleId != null && vpmEntry.vpmRoute != null) {
+                        runCatching {
+                            VpmRuntime.openModulePage(
+                                context, vpmEntry.vpmModuleId, vpmEntry.vpmRoute,
+                            )
+                        }.onFailure { vpmLog("openModulePage tab failed", it) }
+                    }
                     Tab.all.firstOrNull { it.key == key }?.let { target ->
                         if (target == tab && customNav && navigationConfig.reselectScrollTop) {
                             NavigationScrollRequests.request(key)
@@ -1194,7 +1681,35 @@ fun MobileRoot() {
                         tabStateHolder.SaveableStateProvider(current.key) {
                         androidx.compose.runtime.CompositionLocalProvider(LocalNavigationKey provides current.key) {
                         when (current) {
-                            Tab.Home -> HomeScreen(
+                            // VPM 默认皮肤首页：挂载失败回退原生 HomeScreen。
+                            Tab.Home -> if (vpmSkinActive) {
+                                val skinId = vpmDefaultHomeId.orEmpty()
+                                Box(Modifier.fillMaxSize()) {
+                                    AndroidView(
+                                        modifier = Modifier.fillMaxSize(),
+                                        factory = { ctx ->
+                                            val host = ctx.vpmActivity() ?: activity
+                                            val view = if (host == null || skinId.isBlank()) {
+                                                null
+                                            } else {
+                                                runCatching {
+                                                    VpmRuntime.createHomeView(skinId, host)
+                                                }.onFailure {
+                                                    vpmLog("createHomeView failed", it)
+                                                }.getOrNull()
+                                            }
+                                            if (view == null) {
+                                                android.os.Handler(
+                                                    android.os.Looper.getMainLooper(),
+                                                ).post { vpmSkinFailed = true }
+                                                android.widget.FrameLayout(ctx)
+                                            } else {
+                                                view
+                                            }
+                                        },
+                                    )
+                                }
+                            } else HomeScreen(
                                 state = homeState,
                                 onRetry = { activity?.let { homeVm.load(it, force = true) } },
                                 onGoSettings = { tab = Tab.Settings },
@@ -1216,7 +1731,7 @@ fun MobileRoot() {
                                         }
                                     }
                                 },
-                                onItemLongPress = openQuickSearch,
+                                onItemLongPress = onItemLongPress,
                                 onFolderBack = homeVm::closeFolder,
                                 onSelectCategory = homeVm::selectCategory,
                                 onSelectFilter = homeVm::selectFilter,
@@ -1447,16 +1962,37 @@ fun MobileRoot() {
                     hazeState = hazeState,
                     current = tab,
                     shortDramaAvailable = shortDramaAvailable,
-                    onSelect = { startupNavigationResolved = true; tab = it },
+                    moduleTabs = vpmTabEntries,
+                    onSelect = { entry ->
+                        startupNavigationResolved = true
+                        if (entry.vpmModuleId != null && entry.vpmRoute != null) {
+                            runCatching {
+                                VpmRuntime.openModulePage(context, entry.vpmModuleId, entry.vpmRoute)
+                            }.onFailure { vpmLog("openModulePage rail tab failed", it) }
+                        } else {
+                            tab = entry
+                        }
+                    },
                     modifier = Modifier.align(Alignment.CenterStart),
                 ) else if (!customNav && showNav) BottomNavBar(
                     hazeState = hazeState,
                     current = tab,
                     shortDramaAvailable = shortDramaAvailable,
-                    onSelect = { startupNavigationResolved = true; tab = it },
+                    moduleTabs = vpmTabEntries,
+                    onSelect = { entry ->
+                        startupNavigationResolved = true
+                        if (entry.vpmModuleId != null && entry.vpmRoute != null) {
+                            runCatching {
+                                VpmRuntime.openModulePage(context, entry.vpmModuleId, entry.vpmRoute)
+                            }.onFailure { vpmLog("openModulePage bottom tab failed", it) }
+                        } else {
+                            tab = entry
+                        }
+                    },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
                 if (tab == Tab.Home && tmdbStack.isEmpty() && !homeSubPage && !imeVisible &&
+                    !vpmSkinActive &&
                     !showPush && !showApiPicker && openingItem == null && tmdbMatchLoading == null) {
                     val updates = marketState?.value?.homeUpdates.orEmpty()
                     val previewUpdateNames = if (com.github.tvbox.osc.mobile.BuildConfig.DEBUG &&
@@ -1972,7 +2508,9 @@ fun MobileRoot() {
                 activeBackgroundMini.pause()
             }
         }
-        if (PlaybackPrefs.crossAreaMini && miniSession != null) {
+        if (PlaybackPrefs.crossAreaMini && miniSession != null &&
+            vpmMiniLayout?.visible != false
+        ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val density = LocalDensity.current
                 val shellWindow = windowLayout()
@@ -2018,9 +2556,59 @@ fun MobileRoot() {
                 val minHeightForImePx = with(density) { 80.dp.toPx() }
                 if (!bounds.shouldHideForIme(minHeightForImePx)) {
                     val currentLong = bounds.clampLongPx(miniLongSidePx, miniPortrait)
-                    val widthPx = bounds.widthFor(currentLong, miniPortrait)
-                    val heightPx = bounds.heightFor(currentLong, miniPortrait)
-                    val visible = bounds.resolvePosition(miniPosition, widthPx, heightPx)
+                    var widthPx = bounds.widthFor(currentLong, miniPortrait)
+                    var heightPx = bounds.heightFor(currentLong, miniPortrait)
+                    // VPM player.music 布局：尺寸优先于小窗默认/拖拽尺寸；
+                    // 位置只在用户未拖动时按锚点落位，拖动后以用户位置为准。
+                    vpmMiniLayout?.let { layout ->
+                        if (layout.width > 0) {
+                            widthPx = with(density) { layout.width.dp.toPx() }
+                                .coerceAtMost(bounds.usableWidth)
+                            if (layout.height <= 0 && !miniPortrait) {
+                                heightPx = widthPx * 9f / 16f
+                            }
+                        }
+                        if (layout.height > 0) {
+                            heightPx = with(density) { layout.height.dp.toPx() }
+                                .coerceAtMost(bounds.usableHeight)
+                        }
+                    }
+                    val layoutPosition = if (miniPosition == null &&
+                        vpmMiniLayout?.mode ==
+                        com.fongmi.vodplus.module.player.PlayerLayout.Mode.FLOATING
+                    ) {
+                        val layout = vpmMiniLayout!!
+                        val offsetXPx = with(density) { layout.x.dp.toPx() }
+                        val offsetYPx = with(density) { layout.y.dp.toPx() }
+                        val x = when (layout.anchor) {
+                            com.fongmi.vodplus.module.player.PlayerLayout.Anchor.TOP_LEFT,
+                            com.fongmi.vodplus.module.player.PlayerLayout.Anchor.BOTTOM_LEFT ->
+                                bounds.minX + offsetXPx
+                            com.fongmi.vodplus.module.player.PlayerLayout.Anchor.TOP_RIGHT,
+                            com.fongmi.vodplus.module.player.PlayerLayout.Anchor.BOTTOM_RIGHT ->
+                                bounds.maxRight - widthPx - offsetXPx
+                            com.fongmi.vodplus.module.player.PlayerLayout.Anchor.CENTER ->
+                                (bounds.containerWidthPx - widthPx) / 2f + offsetXPx
+                        }
+                        val y = when (layout.anchor) {
+                            com.fongmi.vodplus.module.player.PlayerLayout.Anchor.TOP_LEFT,
+                            com.fongmi.vodplus.module.player.PlayerLayout.Anchor.TOP_RIGHT ->
+                                bounds.minY + offsetYPx
+                            com.fongmi.vodplus.module.player.PlayerLayout.Anchor.BOTTOM_LEFT,
+                            com.fongmi.vodplus.module.player.PlayerLayout.Anchor.BOTTOM_RIGHT ->
+                                bounds.maxBottom - heightPx - offsetYPx
+                            com.fongmi.vodplus.module.player.PlayerLayout.Anchor.CENTER ->
+                                (bounds.containerHeightPx - heightPx) / 2f + offsetYPx
+                        }
+                        Offset(
+                            x.coerceIn(bounds.minX, (bounds.maxRight - widthPx).coerceAtLeast(bounds.minX)),
+                            y.coerceIn(bounds.minY, (bounds.maxBottom - heightPx).coerceAtLeast(bounds.minY)),
+                        )
+                    } else {
+                        null
+                    }
+                    val visible = layoutPosition
+                        ?: bounds.resolvePosition(miniPosition, widthPx, heightPx)
                     val visibleOffset = IntOffset(visible.x.roundToInt(), visible.y.roundToInt())
                     val widthDp = with(density) { widthPx.toDp() }
                     val heightDp = with(density) { heightPx.toDp() }
@@ -2066,7 +2654,22 @@ fun MobileRoot() {
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .absoluteOffset { visibleOffset }
-                            .size(width = widthDp, height = heightDp),
+                            .size(width = widthDp, height = heightDp)
+                            // VPM player.music：圆角裁剪与纯色底（backdrop）。
+                            .then(
+                                if ((vpmMiniLayout?.radius ?: 0) > 0) {
+                                    Modifier.clip(
+                                        RoundedCornerShape(vpmMiniLayout!!.radius.dp),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .then(
+                                vpmMiniLayout?.backdrop?.let { argb ->
+                                    Modifier.background(Color(argb))
+                                } ?: Modifier,
+                            ),
                     )
                 }
             }
@@ -2285,6 +2888,142 @@ fun MobileRoot() {
                 navForward = true
                 tmdbStack = emptyList()
                 page = Page.Search
+            },
+        )
+    }
+
+    // VPM 全部入口弹窗（showAll）：宿主入口 + 模块 tab 入口。
+    if (showVpmEntries) {
+        val entries = buildList {
+            add("host.home" to "首页")
+            add("host.live" to "直播")
+            add("host.search" to "搜索")
+            add("host.history" to "历史")
+            add("host.favorites" to "收藏")
+            add("host.settings" to "设置")
+            add("host.modules" to "扩展模块")
+            add("host.files" to "本地文件")
+            vpmModuleTabs.forEach { (moduleId, tab) ->
+                add("module:$moduleId:${tab.id}" to tab.title)
+            }
+            if (vpmDefaultHomeId != null) {
+                add("vpm.original" to "原始首页（临时）")
+                add("host.reset" to "恢复官方首页")
+            }
+            add("host.exit" to "退出")
+        }
+        AlertDialog(
+            onDismissRequest = { showVpmEntries = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("全部功能") },
+            text = {
+                LazyColumn(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                ) {
+                    items(entries, key = { it.first }) { (id, label) ->
+                        TextButton(
+                            onClick = {
+                                showVpmEntries = false
+                                if (id == "vpm.original") {
+                                    runCatching { VpmRuntime.requestOriginalHomeOnce() }
+                                        .onFailure {
+                                            vpmLog("requestOriginalHomeOnce failed", it)
+                                        }
+                                    vpmOriginalHomeOnce = true
+                                    tab = Tab.Home
+                                    page = Page.Tabs
+                                } else {
+                                    latestVpmHost.openEntry(id)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                label,
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showVpmEntries = false }) { Text("关闭") }
+            },
+        )
+    }
+
+    // VPM 长按菜单弹窗：快搜 + 各模块菜单，selection 不含播放地址/凭据。
+    vpmLongPressTarget?.let { (item, menus) ->
+        AlertDialog(
+            onDismissRequest = { vpmLongPressTarget = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    item.name.replace(Regex("<[^>]*>"), ""),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column(Modifier.fillMaxWidth()) {
+                    TextButton(
+                        onClick = {
+                            vpmLongPressTarget = null
+                            openQuickSearch(item)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "快搜",
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    menus.forEach { menu ->
+                        TextButton(
+                            onClick = {
+                                vpmLongPressTarget = null
+                                runCatching {
+                                    VpmRuntime.openMenu(
+                                        context,
+                                        menu,
+                                        JSONObject()
+                                            .put(
+                                                "site",
+                                                item.sourceKey.ifEmpty { homeState.sourceKey },
+                                            )
+                                            .put("id", item.id)
+                                            .put("title", item.name)
+                                            .put("poster", item.pic)
+                                            .put(
+                                                "year",
+                                                if (item.year > 0) {
+                                                    item.year.toString()
+                                                } else {
+                                                    item.yearText
+                                                },
+                                            )
+                                            .put("type", item.type)
+                                            .put("doubanId", ""),
+                                    )
+                                }.onFailure { vpmLog("openMenu failed", it) }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                menu.title.ifBlank { menu.moduleName },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vpmLongPressTarget = null }) { Text("取消") }
             },
         )
     }
@@ -3090,12 +3829,16 @@ private fun BottomNavBar(
     shortDramaAvailable: Boolean,
     onSelect: (Tab) -> Unit,
     modifier: Modifier = Modifier,
+    moduleTabs: List<Tab> = emptyList(),
 ) {
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val themeConfig = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current
     if (themeConfig.uiStyle == com.github.tvbox.osc.mobile.ui.theme.UiStyle.MODERN) {
-        ModernLiquidNavBar(hazeState, current, shortDramaAvailable, themeConfig.navLabels, onSelect, modifier)
+        ModernLiquidNavBar(
+            hazeState, current, shortDramaAvailable, themeConfig.navLabels,
+            onSelect, modifier, moduleTabs,
+        )
         return
     }
     val shape = com.github.tvbox.osc.mobile.ui.theme.themedShape(30.dp)
@@ -3145,7 +3888,7 @@ private fun BottomNavBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 扩展 tab 按扩展自己的条件显示
-                val navEntries = visibleTabs(shortDramaAvailable)
+                val navEntries = visibleTabs(shortDramaAvailable, moduleTabs)
                 navEntries.forEach { entry ->
                     val selected = entry == current
                     val tint = if (selected) scheme.primary else inactiveTint
@@ -3195,6 +3938,7 @@ private fun ModernLiquidNavBar(
     showLabels: Boolean,
     onSelect: (Tab) -> Unit,
     modifier: Modifier,
+    moduleTabs: List<Tab> = emptyList(),
 ) {
     val scheme = MaterialTheme.colorScheme
     val tones = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current
@@ -3204,7 +3948,7 @@ private fun ModernLiquidNavBar(
     val accent = if (glassLight) tones.light else tones.dark
     val idle = if (glassLight) Color.Black.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.7f)
     val shape = RoundedCornerShape(50)
-    val entries = visibleTabs(shortDramaAvailable)
+    val entries = visibleTabs(shortDramaAvailable, moduleTabs)
     val selectedIndex = entries.indexOf(current).coerceAtLeast(0)
 
     com.github.tvbox.osc.mobile.ui.theme.glass.LiquidGlass(
@@ -3262,10 +4006,19 @@ private fun Color.isLightTone(): Boolean = (red + green + blue) / 3f >= 0.5f
 /** 横屏侧边导航宽度（不含左侧安全区） */
 private val NavRailWidth = 76.dp
 
-/** 底栏/侧栏共用的可见 Tab：短剧按可用性、扩展 tab 按扩展自己的条件显示 */
-private fun visibleTabs(shortDramaAvailable: Boolean): List<Tab> = Tab.all.filter {
-    (it != Tab.ShortDrama || shortDramaAvailable) &&
-        (it.extension?.let { ext -> runCatching { ext.visible() }.getOrDefault(false) } ?: true)
+/** 底栏/侧栏共用的可见 Tab：短剧按可用性、扩展 tab 按扩展自己的条件显示，VPM 模块 tab 追加在设置之前 */
+private fun visibleTabs(shortDramaAvailable: Boolean, moduleTabs: List<Tab> = emptyList()): List<Tab> {
+    val host = Tab.all.filter {
+        (it != Tab.ShortDrama || shortDramaAvailable) &&
+            (it.extension?.let { ext -> runCatching { ext.visible() }.getOrDefault(false) } ?: true)
+    }
+    if (moduleTabs.isEmpty()) return host
+    val settingsAt = host.indexOf(Tab.Settings)
+    return if (settingsAt < 0) {
+        host + moduleTabs
+    } else {
+        host.subList(0, settingsAt) + moduleTabs + host.subList(settingsAt, host.size)
+    }
 }
 
 /**
@@ -3279,13 +4032,14 @@ private fun SideNavRail(
     shortDramaAvailable: Boolean,
     onSelect: (Tab) -> Unit,
     modifier: Modifier,
+    moduleTabs: List<Tab> = emptyList(),
 ) {
     val scheme = MaterialTheme.colorScheme
     val themeConfig = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current
     val modern = themeConfig.uiStyle == com.github.tvbox.osc.mobile.ui.theme.UiStyle.MODERN
     val tones = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
-    val entries = visibleTabs(shortDramaAvailable)
+    val entries = visibleTabs(shortDramaAvailable, moduleTabs)
     val shape = if (modern) RoundedCornerShape(50) else com.github.tvbox.osc.mobile.ui.theme.themedShape(30.dp)
     val showLabels = themeConfig.navLabels
 

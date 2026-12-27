@@ -53,6 +53,10 @@ internal fun VpmManagerScreen(onBack: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var uninstalling by remember { mutableStateOf<VpmModuleInfo?>(null) }
+    var switchConfirm by remember { mutableStateOf<VpmModuleInfo?>(null) }
+    var defaultConfirm by remember { mutableStateOf<VpmModuleInfo?>(null) }
+    val enabledSkin = modules.firstOrNull { it.isSkin && it.enabled }
+    val defaultHome = modules.firstOrNull { it.isDefaultHome }
 
     fun install(pendingInstall: VpmPendingInstall) {
         busy = true
@@ -130,7 +134,31 @@ internal fun VpmManagerScreen(onBack: () -> Unit) {
                                 }
                                 Switch(
                                     checked = module.enabled,
-                                    onCheckedChange = { VpmRuntime.setEnabled(module.id, it) },
+                                    onCheckedChange = { checked ->
+                                        if (checked && module.isSkin && enabledSkin != null &&
+                                            enabledSkin.id != module.id
+                                        ) {
+                                            switchConfirm = module
+                                        } else {
+                                            VpmRuntime.setEnabled(module.id, checked)
+                                                ?.let { message = it }
+                                        }
+                                    },
+                                )
+                            }
+                            val badges = buildList {
+                                if (module.isSkin) add("完整皮肤")
+                                if (module.isDefaultHome) add("默认首页")
+                                if (module.handlerTypes.isNotEmpty()) {
+                                    add("占用类型：" + module.handlerTypes.joinToString("、"))
+                                }
+                            }
+                            if (badges.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    badges.joinToString(" · "),
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             }
                             if (module.description.isNotBlank()) {
@@ -145,11 +173,41 @@ internal fun VpmManagerScreen(onBack: () -> Unit) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (module.hasEntry && module.enabled) {
                                     OutlinedButton(onClick = {
-                                        VpmPageActivity.open(context, module.id, module.desktopRoute)
+                                        if (!VpmRuntime.openModuleSettings(context, module.id)) {
+                                            message = "该模块没有独立设置页"
+                                        }
                                     }) { Text("打开") }
+                                }
+                                if (module.isSkin && module.enabled) {
+                                    if (module.isDefaultHome) {
+                                        OutlinedButton(onClick = {
+                                            VpmRuntime.setDefaultHome(module.id, false)
+                                        }) { Text("取消默认首页") }
+                                    } else {
+                                        OutlinedButton(onClick = {
+                                            if (defaultHome != null) {
+                                                defaultConfirm = module
+                                            } else {
+                                                VpmRuntime.setDefaultHome(module.id, true)
+                                            }
+                                        }) { Text("设为默认首页") }
+                                    }
                                 }
                                 OutlinedButton(onClick = { uninstalling = module }) {
                                     Text("卸载")
+                                }
+                            }
+                            if (module.desktopRoute.isNotBlank() && module.enabled) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        message = if (
+                                            VpmRuntime.requestDesktopShortcut(context, module.id)
+                                        ) {
+                                            "已请求添加桌面入口，请在启动器确认"
+                                        } else {
+                                            "当前启动器不支持桌面入口"
+                                        }
+                                    }) { Text("桌面入口") }
                                 }
                             }
                         }
@@ -205,6 +263,52 @@ internal fun VpmManagerScreen(onBack: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { uninstalling = null }) { Text("取消") }
+            },
+        )
+    }
+
+    switchConfirm?.let { module ->
+        AlertDialog(
+            onDismissRequest = { switchConfirm = null },
+            title = { Text("切换完整皮肤？") },
+            text = {
+                Text(
+                    "完整皮肤只能启用一个。启用「${module.name}」将停用" +
+                        "「${enabledSkin?.name ?: "当前皮肤"}」" +
+                        if (defaultHome != null && defaultHome.id != module.id) {
+                            "，默认首页将转移到新皮肤。"
+                        } else {
+                            "。"
+                        }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    switchConfirm = null
+                    VpmRuntime.switchSkin(module.id)?.let { message = it }
+                }) { Text("切换皮肤") }
+            },
+            dismissButton = {
+                TextButton(onClick = { switchConfirm = null }) { Text("取消") }
+            },
+        )
+    }
+
+    defaultConfirm?.let { module ->
+        AlertDialog(
+            onDismissRequest = { defaultConfirm = null },
+            title = { Text("设为默认首页？") },
+            text = {
+                Text("默认首页将从「${defaultHome?.name ?: "官方首页"}」切换为「${module.name}」。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    defaultConfirm = null
+                    VpmRuntime.setDefaultHome(module.id, true)
+                }) { Text("设为默认首页") }
+            },
+            dismissButton = {
+                TextButton(onClick = { defaultConfirm = null }) { Text("取消") }
             },
         )
     }

@@ -50,6 +50,8 @@ internal object VpmEngines : ApiConfig.ModuleEngineBridge {
     }
 
     override fun createSpider(sourceBean: SourceBean): Spider? {
+        // 媒体推送合成站源优先于模块引擎分发。
+        VpmMedia.spiderFor(sourceBean)?.let { return it }
         val request = SourceRequest(
             sourceBean.key,
             sourceBean.api,

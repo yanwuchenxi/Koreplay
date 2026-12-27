@@ -11,6 +11,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
@@ -19,6 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmEvents
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmUiBridge
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
@@ -167,6 +171,29 @@ fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -
     }
     val systemHaptics = LocalHapticFeedback.current
     val haptics = if (config.haptics) systemHaptics else NoHaptics
+
+    // VPM 模块主题色板：scheme 真正变化时才上报并广播 theme 事件，
+    // 普通二级页/面板/插槽与 inheritHostTheme 的皮肤页经宿主层读取。
+    val vpmThemeColors = remember(scheme) {
+        mapOf(
+            "primary" to scheme.primary.toArgb(),
+            "secondary" to scheme.secondary.toArgb(),
+            "background" to scheme.background.toArgb(),
+            "surface" to scheme.surface.toArgb(),
+            "surfaceVariant" to scheme.surfaceVariant.toArgb(),
+            "onPrimary" to scheme.onPrimary.toArgb(),
+            "onSecondary" to scheme.onSecondary.toArgb(),
+            "onBackground" to scheme.onBackground.toArgb(),
+            "onSurface" to scheme.onSurface.toArgb(),
+            "onSurfaceVariant" to scheme.onSurfaceVariant.toArgb(),
+        )
+    }
+    LaunchedEffect(vpmThemeColors) {
+        if (VpmUiBridge.themeColors.value != vpmThemeColors) {
+            VpmUiBridge.updateThemeColors(vpmThemeColors)
+            VpmEvents.emit("theme")
+        }
+    }
 
     val moduleFont by ModuleFontState.family.collectAsState()
     val typography = remember(moduleFont) { koreplayTypography(moduleFont) }

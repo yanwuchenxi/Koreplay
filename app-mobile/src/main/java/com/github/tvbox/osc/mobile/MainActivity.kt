@@ -59,6 +59,7 @@ import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.base.MediaInfoProvider
 import com.github.tvbox.osc.mobile.plugins.MobileUiPlugin
 import com.github.tvbox.osc.mobile.plugins.MobileUiPlugins
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmRuntime
 import com.github.tvbox.osc.mobile.security.ReleaseIntegrity
 import com.github.tvbox.osc.util.AppManager
 import com.google.gson.JsonObject
@@ -268,6 +269,30 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         }
         // 冷启动时被回调链接拉起，扩展加载完再分发
         if (savedInstanceState == null) dispatchDeepLink(intent)
+        // VPM 桌面快捷方式：原始首页 / 模块桌面入口（冷启动只处理一次）
+        if (savedInstanceState == null) handleVpmShortcutIntent(intent)
+    }
+
+    /**
+     * VPM 桌面入口 extras：vpm_original_home=true 临时恢复原始首页；
+     * vpm_module + vpm_route 打开模块桌面路由页。处理后清掉 extra，
+     * 避免 Activity 重建时重复触发。
+     */
+    private fun handleVpmShortcutIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra("vpm_original_home", false)) {
+            intent.removeExtra("vpm_original_home")
+            runCatching { VpmRuntime.requestOriginalHomeOnce() }
+                .onFailure { android.util.Log.e("MainActivity", "vpm original home failed", it) }
+        }
+        val moduleId = intent.getStringExtra("vpm_module")?.takeIf { it.isNotBlank() }
+        val route = intent.getStringExtra("vpm_route")?.takeIf { it.isNotBlank() }
+        if (moduleId != null && route != null) {
+            intent.removeExtra("vpm_module")
+            intent.removeExtra("vpm_route")
+            runCatching { VpmRuntime.openModulePage(this, moduleId, route) }
+                .onFailure { android.util.Log.e("MainActivity", "vpm desktop route failed", it) }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -279,6 +304,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleVpmShortcutIntent(intent)
         if (dispatchDeepLink(intent)) return
         val importsScript = publishExternalScriptIntent(intent)
         if (!importsScript) publishExternalPushIntent(intent)
@@ -412,6 +438,12 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
 
     internal fun openPluginManager() {
         showPluginManager()
+    }
+
+    /** VPM host.modules 入口：插件管理器直接落到扩展模块（VPM）页。 */
+    internal fun openVpmModules() {
+        showPluginManager()
+        vpmVisible.value = true
     }
 
     internal fun openPluginMarket() {
