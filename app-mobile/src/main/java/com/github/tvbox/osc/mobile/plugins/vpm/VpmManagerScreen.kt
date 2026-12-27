@@ -60,10 +60,8 @@ import com.github.tvbox.osc.mobile.plugins.PluginCard
 import com.github.tvbox.osc.mobile.plugins.PluginChip
 import com.github.tvbox.osc.mobile.plugins.PluginDialog
 import com.github.tvbox.osc.mobile.plugins.PluginEmptyState
-import com.github.tvbox.osc.mobile.plugins.PluginGlyph
 import com.github.tvbox.osc.mobile.plugins.PluginPageHeader
 import com.github.tvbox.osc.mobile.plugins.PluginTone
-import com.github.tvbox.osc.mobile.plugins.pluginAccent
 import com.github.tvbox.osc.mobile.plugins.pluginUiDark
 import com.github.tvbox.osc.mobile.ui.theme.themedShape
 import kotlinx.coroutines.Dispatchers
@@ -420,12 +418,7 @@ private fun VpmModuleCard(
     PluginCard(Modifier.fillMaxWidth(), radius = 18.dp) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                PluginGlyph(
-                    Icons.Rounded.Extension,
-                    pluginAccent(module.id),
-                    size = 42.dp,
-                    radius = 12.dp,
-                )
+                VpmModuleIcon(module)
                 Column(
                     Modifier.weight(1f).padding(start = 14.dp, end = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),

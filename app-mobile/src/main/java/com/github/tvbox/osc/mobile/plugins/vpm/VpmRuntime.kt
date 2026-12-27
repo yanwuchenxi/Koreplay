@@ -71,6 +71,10 @@ data class VpmModuleInfo(
     val handlerTypes: Set<String> = emptySet(),
     val categories: List<String> = emptyList(),
     val navigationMode: String = "default",
+    /** manifest icon 原值：模块内相对路径或 HTTP(S) 地址，空为未声明。 */
+    val icon: String = "",
+    /** 本地图标已落盘的绝对路径（模块目录内），无则为空。 */
+    val iconFile: String = "",
 )
 
 /** detail.content 提供方规格（宿主详情内容区接管）。 */
@@ -398,7 +402,18 @@ object VpmRuntime {
             handlerTypes = manifest.handlers.flatMap { it.exclusive() }.toSortedSet(),
             categories = categoriesOf(manifest),
             navigationMode = navigationModeOf(manifest),
+            icon = manifest.icon,
+            iconFile = localIconFile(record)?.absolutePath ?: "",
         )
+    }
+
+    /** 本地图标文件（防路径穿越，必须在模块目录内）；HTTP 图标不在此列。 */
+    private fun localIconFile(record: Record): File? {
+        val icon = record.manifest.icon
+        if (icon.isBlank() || icon.startsWith("http://") || icon.startsWith("https://")) return null
+        val dir = moduleDir(record).canonicalFile
+        val file = File(dir, icon).canonicalFile
+        return file.takeIf { it.path.startsWith(dir.path + File.separator) && it.isFile }
     }
 
     private fun navigationModeOf(manifest: ModuleManifest): String =
@@ -533,6 +548,7 @@ object VpmRuntime {
                     handlerTypes = manifest.handlers.flatMap { it.exclusive() }.toSortedSet(),
                     categories = categoriesOf(manifest),
                     navigationMode = navigationModeOf(manifest),
+                    icon = manifest.icon,
                 )
                 return VpmPendingInstall(
                     info = info,
@@ -1749,12 +1765,18 @@ object VpmRuntime {
         val info = ShortcutInfo.Builder(context, "vpm_desktop_$moduleId")
             .setShortLabel(record.manifest.name)
             .setLongLabel(record.manifest.name)
-            .setIcon(appIcon(context))
+            .setIcon(moduleIcon(context, record))
             .setIntent(intent)
             .build()
         return runCatching { manager.requestPinShortcut(info, null) }
             .onFailure { log(moduleId, "桌面入口请求失败：${it.javaClass.simpleName}") }
             .getOrDefault(false)
+    }
+
+    /** 桌面快捷方式图标：优先模块自带本地图标，拿不到回退应用图标。 */
+    private fun moduleIcon(context: Context, record: Record): Icon {
+        val bitmap = localIconFile(record)?.let { decodeSampledIcon(it) }
+        return if (bitmap != null) Icon.createWithBitmap(bitmap) else appIcon(context)
     }
 
     private fun appIcon(context: Context): Icon {

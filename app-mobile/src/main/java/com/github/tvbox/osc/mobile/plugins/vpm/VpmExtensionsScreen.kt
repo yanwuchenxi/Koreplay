@@ -37,10 +37,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.plugins.PluginCard
 import com.github.tvbox.osc.mobile.plugins.PluginChip
 import com.github.tvbox.osc.mobile.plugins.PluginEmptyState
-import com.github.tvbox.osc.mobile.plugins.PluginGlyph
 import com.github.tvbox.osc.mobile.plugins.PluginPageHeader
 import com.github.tvbox.osc.mobile.plugins.PluginTone
-import com.github.tvbox.osc.mobile.plugins.pluginAccent
 
 /**
  * 底部导航固定「扩展」tab 的列表页：全部可用 VPM 模块集中在这里，
@@ -122,12 +120,7 @@ internal fun VpmExtensionsScreen() {
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                PluginGlyph(
-                                    Icons.Rounded.Extension,
-                                    pluginAccent(module.id),
-                                    size = 42.dp,
-                                    radius = 12.dp,
-                                )
+                                VpmModuleIcon(module)
                                 Column(
                                     Modifier.weight(1f).padding(start = 14.dp, end = 8.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
