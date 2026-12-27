@@ -152,7 +152,7 @@ object VpmRuntime {
 
         fun moduleDir(): File =
             File(app.noBackupFilesDir, "vpm/modules/$id/$digest")
-        var environment: Environment? = null
+        internal var environment: Environment? = null
         var viewContextBase: WeakReference<Context>? = null
         var viewContext: Context? = null
         var taskScope: ModuleTaskScope? = null
