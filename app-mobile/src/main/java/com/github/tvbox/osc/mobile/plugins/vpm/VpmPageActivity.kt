@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.plugins.vpm
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -40,9 +41,57 @@ class VpmPageActivity : ComponentActivity() {
     private var shown = false
     private var moduleId: String = ""
     private var detailToken: String = ""
+    private var currentRoute: String = ""
+    private var currentInstance: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val handled = page?.let { current ->
+                    var result = false
+                    ModuleCalls.run(moduleId, "page.onBack") { result = current.onBack() }
+                    result
+                } ?: false
+                if (!handled) finish()
+            }
+        })
+        if (!showPage(intent, savedInstanceState)) finish()
+    }
+
+    /**
+     * 独立文档任务复用（桌面快捷方式重复点击，intoExisting 匹配同模块
+     * data uri）：同模块同路由只回到前台不重建页面（保住页面状态）；
+     * 路由/实例/模块变了则拆掉旧页按新 intent 重建。
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val newModule = intent.getStringExtra(EXTRA_MODULE).orEmpty()
+        val newRoute = intent.getStringExtra(EXTRA_ROUTE).orEmpty()
+        val newInstance = intent.getStringExtra(EXTRA_INSTANCE).orEmpty()
+        if (page != null && newModule == moduleId &&
+            newRoute == currentRoute && newInstance == currentInstance &&
+            intent.getStringExtra(EXTRA_CONTENT).isNullOrEmpty()
+        ) {
+            applyTaskDescription(intent)
+            return
+        }
+        val wasShown = shown
+        closeCurrentPage(releaseDetail = true)
+        if (!showPage(intent, null)) {
+            finish()
+            return
+        }
+        if (wasShown && page != null) {
+            shown = true
+            host?.setVisible(true)
+            ModuleCalls.run(moduleId, "page.onVisible") { page?.onVisible() }
+        }
+    }
+
+    /** 按 intent 建页并挂载；失败返回 false（调用方 finish）。 */
+    private fun showPage(intent: Intent, savedInstanceState: Bundle?): Boolean {
         moduleId = intent.getStringExtra(EXTRA_MODULE).orEmpty()
         val routeExtra = intent.getStringExtra(EXTRA_ROUTE).orEmpty()
         val instance = intent.getStringExtra(EXTRA_INSTANCE).orEmpty()
@@ -60,8 +109,7 @@ class VpmPageActivity : ComponentActivity() {
         val manifest = VpmRuntime.manifestOf(moduleId)
         if (entry == null || environment == null || manifest == null) {
             Toast.makeText(this, "模块页面不可用", Toast.LENGTH_SHORT).show()
-            finish()
-            return
+            return false
         }
 
         // 内容会话：entry.onContentOpen 创建页面，普通页走 pages().create。
@@ -115,11 +163,17 @@ class VpmPageActivity : ComponentActivity() {
         }
         if (created == null) {
             Toast.makeText(this, "模块页面创建失败", Toast.LENGTH_SHORT).show()
-            finish()
-            return
+            return false
         }
         page = created
-        title = runCatching { created.title() }.getOrDefault("").ifBlank { manifest.name }
+        currentRoute = routeExtra
+        currentInstance = instance
+        title = if (isDocumentTask(intent)) {
+            manifest.name
+        } else {
+            runCatching { created.title() }.getOrDefault("").ifBlank { manifest.name }
+        }
+        applyTaskDescription(intent)
 
         val homeRoute = manifest.json.optString("homeRoute").trim()
         val primary = !sheet && route.isNotEmpty() &&
@@ -171,8 +225,7 @@ class VpmPageActivity : ComponentActivity() {
             ModuleCalls.run(moduleId, "page.destroy") { created.destroy() }
             page = null
             host = null
-            finish()
-            return
+            return false
         }
         (content.parent as? ViewGroup)?.removeView(content)
 
@@ -201,17 +254,62 @@ class VpmPageActivity : ComponentActivity() {
         applyInsets(root, toolbar, pageHost, edge, sheet)
         setContentView(root)
         ViewCompat.requestApplyInsets(root)
+        return true
+    }
 
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                val handled = page?.let { current ->
-                    var result = false
-                    ModuleCalls.run(moduleId, "page.onBack") { result = current.onBack() }
-                    result
-                } ?: false
-                if (!handled) finish()
+    private fun isDocumentTask(intent: Intent): Boolean =
+        (intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0
+
+    /**
+     * 独立文档任务的最近任务卡片标题/图标用模块的（无本地图标只设标题，
+     * 图标回退应用图标）。应用内打开时不设，避免改掉本体任务卡片。
+     */
+    @Suppress("DEPRECATION")
+    private fun applyTaskDescription(intent: Intent) {
+        if (!isDocumentTask(intent)) return
+        val name = VpmRuntime.manifestOf(moduleId)?.name ?: return
+        runCatching {
+            val bitmap = VpmRuntime.moduleIconBitmap(moduleId)
+            setTaskDescription(
+                if (bitmap != null) {
+                    ActivityManager.TaskDescription(name, bitmap)
+                } else {
+                    ActivityManager.TaskDescription(name)
+                }
+            )
+        }
+    }
+
+    /**
+     * 拆掉当前页（onDestroy 与 onNewIntent 换页共用）。
+     * detailToken 只在 finish/换页时释放，配置变更重建时保留给新实例。
+     */
+    private fun closeCurrentPage(releaseDetail: Boolean) {
+        if (shown) {
+            shown = false
+            ModuleCalls.run(moduleId, "page.onHidden") { page?.onHidden() }
+        }
+        host?.close()
+        host = null
+        val current = page
+        page = null
+        if (current != null) {
+            ModuleCalls.run(moduleId, "page.destroy") { current.destroy() }
+        }
+        val session = contentHost
+        contentHost = null
+        if (session != null) {
+            val entry = VpmRuntime.entryFor(moduleId)
+            if (entry != null) {
+                ModuleCalls.run(moduleId, "onContentClose") { entry.onContentClose(session) }
             }
-        })
+        }
+        if (releaseDetail && detailToken.isNotEmpty()) {
+            VpmRuntime.releaseDetailContext(detailToken)
+            detailToken = ""
+        }
+        currentRoute = ""
+        currentInstance = ""
     }
 
     private fun parseQueue(text: String?): List<JSONObject> {
@@ -384,28 +482,7 @@ class VpmPageActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (shown) {
-            shown = false
-            ModuleCalls.run(moduleId, "page.onHidden") { page?.onHidden() }
-        }
-        host?.close()
-        host = null
-        val current = page
-        page = null
-        if (current != null) {
-            ModuleCalls.run(moduleId, "page.destroy") { current.destroy() }
-        }
-        val session = contentHost
-        contentHost = null
-        if (session != null) {
-            val entry = VpmRuntime.entryFor(moduleId)
-            if (entry != null) {
-                ModuleCalls.run(moduleId, "onContentClose") { entry.onContentClose(session) }
-            }
-        }
-        if (isFinishing && detailToken.isNotEmpty()) {
-            VpmRuntime.releaseDetailContext(detailToken)
-        }
+        closeCurrentPage(releaseDetail = isFinishing)
         super.onDestroy()
     }
 

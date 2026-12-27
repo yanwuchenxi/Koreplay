@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -1751,26 +1752,78 @@ object VpmRuntime {
         return created
     }
 
-    /** 桌面入口：requestPinShortcut 指向 VpmPageActivity desktopRoute。 */
+    /**
+     * 桌面入口：requestPinShortcut 指向 VpmPageActivity desktopRoute。
+     *
+     * 独立文档任务：NEW_TASK|NEW_DOCUMENT + 每模块唯一 data uri，
+     * 配 Manifest documentLaunchMode="intoExisting"，系统按 root intent
+     * （action/data/component，extras 不参与）匹配已有文档任务——同模块
+     * 重复点桌面图标回到已有任务走 onNewIntent，不同模块各一张最近任务
+     * 卡片，不再压进本体任务栈。不用 MULTIPLE_TASK（那是每次新建）。
+     */
     fun requestDesktopShortcut(context: Context, moduleId: String): Boolean {
         val record = synchronized(lock) { records[moduleId] } ?: return false
-        val route = record.manifest.desktopRoute.ifBlank {
-            record.manifest.json.optString("homeRoute").trim()
-        }
-        if (route.isEmpty() || record.manifest.entry.isEmpty()) return false
         val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
         if (!manager.isRequestPinShortcutSupported) return false
-        val intent = VpmPageActivity.intent(context, moduleId, route, "")
+        val info = desktopShortcutInfo(context, record) ?: return false
+        // 已钉在桌面的同 id 快捷方式先刷新 intent（旧版无文档标志），
+        // 免得用户必须删掉重加才生效；启动器不支持时忽略。
+        runCatching { manager.updateShortcuts(listOf(info)) }
+        return runCatching { manager.requestPinShortcut(info, null) }
+            .onFailure { log(moduleId, "桌面入口请求失败：${it.javaClass.simpleName}") }
+            .getOrDefault(false)
+    }
+
+    private fun desktopRouteOf(record: Record): String =
+        record.manifest.desktopRoute.ifBlank {
+            record.manifest.json.optString("homeRoute").trim()
+        }
+
+    private fun desktopShortcutInfo(context: Context, record: Record): ShortcutInfo? {
+        val route = desktopRouteOf(record)
+        if (route.isEmpty() || record.manifest.entry.isEmpty()) return null
+        val intent = VpmPageActivity.intent(context, record.id, route, "")
             .setAction(Intent.ACTION_VIEW)
-        val info = ShortcutInfo.Builder(context, "vpm_desktop_$moduleId")
+            .setData(Uri.parse("whalefall://vpm/${Uri.encode(record.id)}"))
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT
+            )
+        return ShortcutInfo.Builder(context, "vpm_desktop_${record.id}")
             .setShortLabel(record.manifest.name)
             .setLongLabel(record.manifest.name)
             .setIcon(moduleIcon(context, record))
             .setIntent(intent)
             .build()
-        return runCatching { manager.requestPinShortcut(info, null) }
-            .onFailure { log(moduleId, "桌面入口请求失败：${it.javaClass.simpleName}") }
-            .getOrDefault(false)
+    }
+
+    /**
+     * 迁移已钉桌面的旧模块快捷方式：intent 还没有 NEW_DOCUMENT 标志的，
+     * 用新 intent updateShortcuts 刷新，用户不用删掉重加。无旧的直接跳过。
+     */
+    private fun refreshPinnedDesktopShortcuts() {
+        if (!::app.isInitialized) return
+        runCatching {
+            val manager = app.getSystemService(ShortcutManager::class.java) ?: return
+            val stale = manager.pinnedShortcuts.filter { info ->
+                info.id.startsWith("vpm_desktop_") &&
+                    (info.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT) == 0
+            }
+            if (stale.isEmpty()) return
+            val updates = stale.mapNotNull { info ->
+                val record = synchronized(lock) {
+                    records[info.id.removePrefix("vpm_desktop_")]
+                } ?: return@mapNotNull null
+                desktopShortcutInfo(app, record)
+            }
+            if (updates.isNotEmpty()) manager.updateShortcuts(updates)
+        }.onFailure { log("host", "桌面快捷方式迁移失败：${it.javaClass.simpleName}") }
+    }
+
+    /** 模块本地图标 Bitmap（任务卡片用），无本地图标返回 null。 */
+    internal fun moduleIconBitmap(moduleId: String): Bitmap? {
+        val record = synchronized(lock) { records[moduleId] } ?: return null
+        return runCatching { localIconFile(record)?.let { decodeSampledIcon(it) } }
+            .getOrNull()
     }
 
     /** 桌面快捷方式图标：优先模块自带本地图标，拿不到回退应用图标。 */
@@ -1796,6 +1849,7 @@ object VpmRuntime {
      */
     private fun updateDynamicShortcut() {
         if (!::app.isInitialized) return
+        refreshPinnedDesktopShortcuts()
         runCatching {
             val manager = app.getSystemService(ShortcutManager::class.java) ?: return
             val defaultId = _defaultHomeId.value

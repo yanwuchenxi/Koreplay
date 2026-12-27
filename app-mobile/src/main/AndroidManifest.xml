@@ -28,10 +28,18 @@
         android:theme="@style/MobileTheme"
         android:usesCleartextTraffic="true">
 
+        <!-- documentLaunchMode=intoExisting：桌面快捷方式带 NEW_DOCUMENT +
+             每模块唯一 data uri 时成为独立文档任务（同模块复用、不同模块
+             分开）；应用内打开不带该标志，仍在本体任务栈。
+             autoRemoveFromRecents：模块窗口关掉（根页 finish）后卡片不留，
+             按 Home 切走时卡片保留可回；应用内打开时根是 MainActivity，
+             不受影响。 -->
         <activity
             android:name=".plugins.vpm.VpmPageActivity"
             android:exported="false"
+            android:autoRemoveFromRecents="true"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:documentLaunchMode="intoExisting"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- VPM 内嵌页 launch/permissions 结果中转（透明，无界面） -->
