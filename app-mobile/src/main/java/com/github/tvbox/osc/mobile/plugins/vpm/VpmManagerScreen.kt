@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -45,7 +46,7 @@ import kotlinx.coroutines.withContext
  * 安装走系统文件选择器，首次安装/发布者迁移必须经信任确认弹窗。
  */
 @Composable
-internal fun VpmManagerScreen(onBack: () -> Unit) {
+internal fun VpmManagerScreen(onBack: () -> Unit, initialUri: android.net.Uri? = null) {
     val context = LocalContext.current
     val modules by VpmRuntime.modules.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -91,6 +92,25 @@ internal fun VpmManagerScreen(onBack: () -> Unit) {
             }.onFailure { error ->
                 message = "无法安装：${error.message ?: error.javaClass.simpleName}"
             }
+        }
+    }
+
+    // 外部打开/分享 .vpm 文件时直接进入验签与信任确认流程。
+    LaunchedEffect(initialUri) {
+        val uri = initialUri ?: return@LaunchedEffect
+        busy = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching { VpmRuntime.prepareInstall(uri) }
+        }
+        busy = false
+        result.onSuccess { prepared ->
+            if (prepared.firstInstall || prepared.signerChanged) {
+                pending = prepared
+            } else {
+                install(prepared)
+            }
+        }.onFailure { error ->
+            message = "无法安装：${error.message ?: error.javaClass.simpleName}"
         }
     }
 
