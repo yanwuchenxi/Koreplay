@@ -25,6 +25,7 @@ import android.widget.TextView
 import androidx.core.graphics.PathParser
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
+import kotlinx.coroutines.runBlocking
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.toBitmap
@@ -75,9 +76,9 @@ internal object VpmImages {
         }
         Thread {
             runCatching {
-                val result = SingletonImageLoader.get(context).execute(
+                val result = runBlocking { SingletonImageLoader.get(context).execute(
                     ImageRequest.Builder(context).data(url).build()
-                ) as? SuccessResult ?: return@runCatching
+                ) } as? SuccessResult ?: return@runCatching
                 val bitmap = result.image.toBitmap()
                 target.post { target.setImageBitmap(bitmap) }
             }.onFailure { VpmRuntime.log("host", "图片加载异常：${it.javaClass.simpleName}") }
@@ -92,9 +93,9 @@ internal object VpmImages {
         }
         Thread {
             runCatching {
-                val result = SingletonImageLoader.get(context).execute(
+                val result = runBlocking { SingletonImageLoader.get(context).execute(
                     ImageRequest.Builder(context).data(url).build()
-                ) as? SuccessResult ?: return@runCatching
+                ) } as? SuccessResult ?: return@runCatching
                 val bitmap = result.image.toBitmap()
                 target.post { target.setImageBitmap(bitmap) }
                 Palette.from(bitmap).maximumColorCount(16).generate { palette ->
