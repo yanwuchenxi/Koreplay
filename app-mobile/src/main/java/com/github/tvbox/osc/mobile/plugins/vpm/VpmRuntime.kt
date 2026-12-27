@@ -1806,7 +1806,7 @@ object VpmRuntime {
             val manager = app.getSystemService(ShortcutManager::class.java) ?: return
             val stale = manager.pinnedShortcuts.filter { info ->
                 info.id.startsWith("vpm_desktop_") &&
-                    (info.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT) == 0
+                    ((info.intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_NEW_DOCUMENT) == 0
             }
             if (stale.isEmpty()) return
             val updates = stale.mapNotNull { info ->
