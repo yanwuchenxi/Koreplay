@@ -286,7 +286,7 @@ androidComponents {
 dependencies {
     testImplementation 'org.json:json:20160810'
     implementation project(":core")
-    // VodPlus VPM module SDK (GPL-3.0), see WHALEFALL.md / NOTICE
+    // VodPlus VPM module SDK (GPL-3.0), see NOTICE
     implementation files('libs/module-sdk.jar')
 
     implementation platform('androidx.compose:compose-bom:2026.09.00')

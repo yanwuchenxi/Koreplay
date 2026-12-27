@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Consumer
 
 /**
- * VPM 设备 VPN（第三批，移植接入包 porting/vpn 并适配鲸落影视）。
+ * VPM 设备 VPN（第三批，移植接入包 porting/vpn 并适配宿主）。
  *
  * 宿主注册受 BIND_VPN_SERVICE 保护的 [VpmVpnService]，模块只实现
  * 协议与数据转发（VpnSession），不注册 Service、不装伴生 APK。

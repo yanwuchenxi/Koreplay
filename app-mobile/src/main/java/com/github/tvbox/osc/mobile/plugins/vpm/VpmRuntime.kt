@@ -108,7 +108,7 @@ class VpmPendingInstall internal constructor(
 /**
  * VodPlus VPM 模块运行时（第一批：核心运行时）。
  *
- * 与 koreplugin 插件系统并行：koreplugin 是鲸落影视自有能力拆分，VPM 是第三方
+ * 与 koreplugin 插件系统并行：koreplugin 是宿主自有能力拆分，VPM 是第三方
  * 签名模块包（.vpm）。第二批 2a 接入内容源引擎分发、账号站源、Catalog、
  * Config/Settings、字体服务；2b 接入详情插槽、皮肤/默认首页、内容处理器、
  * 媒体推送、导航/事件/弹窗与桌面入口；第三批接入内部代理、设备 VPN
@@ -1784,7 +1784,7 @@ object VpmRuntime {
         if (route.isEmpty() || record.manifest.entry.isEmpty()) return null
         val intent = VpmPageActivity.intent(context, record.id, route, "")
             .setAction(Intent.ACTION_VIEW)
-            .setData(Uri.parse("whalefall://vpm/${Uri.encode(record.id)}"))
+            .setData(Uri.parse("koreplay://vpm/${Uri.encode(record.id)}"))
             .addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT
             )
