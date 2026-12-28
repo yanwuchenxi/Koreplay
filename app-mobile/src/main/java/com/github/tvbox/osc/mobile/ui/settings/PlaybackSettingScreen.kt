@@ -142,6 +142,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     val crossAreaMini = remember(resetKey) { Pref(PlaybackPrefs.crossAreaMini) { PlaybackPrefs.crossAreaMini = it } }
     val audioFocus = remember(resetKey) { Pref(PlaybackPrefs.audioFocus) { PlaybackPrefs.audioFocus = it } }
     val noisyPause = remember(resetKey) { Pref(PlaybackPrefs.noisyPause) { PlaybackPrefs.noisyPause = it } }
+    val autoFallback = remember(resetKey) { Pref(PlaybackPrefs.autoFallback) { PlaybackPrefs.autoFallback = it } }
     val autoNext = remember(resetKey) { Pref(PlaybackPrefs.autoNext) { PlaybackPrefs.autoNext = it } }
     val nextPreload = remember(resetKey) { Pref(PlaybackPrefs.nextEpisodePreload) { PlaybackPrefs.nextEpisodePreload = it } }
     val nextPrecache = remember(resetKey) { Pref(PlaybackPrefs.nextEpisodePrecache) { PlaybackPrefs.nextEpisodePrecache = it } }
@@ -531,6 +532,14 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 subtitle = "起播和切集的加载过程中用封面垫底；关闭后只显示黑底和加载圈",
                 checked = playerBg.value,
                 onCheckedChange = playerBg::set,
+            )
+            SettingsSwitchRow(
+                title = "播放失败自动换源",
+                icon = Icons.Rounded.PlayCircle,
+                iconColor = SettingsTint.Green,
+                subtitle = "点播失败先切换线路，再向其他可搜索站源查询同名影片并续播",
+                checked = autoFallback.value,
+                onCheckedChange = autoFallback::set,
             )
             SettingsSwitchRow(
                 title = "自动播放下一集",

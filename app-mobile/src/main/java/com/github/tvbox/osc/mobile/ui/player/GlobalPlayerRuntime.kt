@@ -114,6 +114,7 @@ internal fun GlobalPlayerRuntime(
         session.onHistoryCompleted = { media, position, duration ->
             detailVm.state.value.dispatchPlaybackProgress(media, position, duration, completed = true)
         }
+        session.onPlaybackError = detailVm::onPlaybackError
         session.onRefreshLive = { active -> detailVm.refreshLivePlayback(active) }
         session.onPreloadTick = { snap -> detailVm.onPreloadProgress(context, snap) }
         session.onSeamlessAdopted = { token -> detailVm.adoptSeamlessTransition(context, token) }
@@ -133,6 +134,7 @@ internal fun GlobalPlayerRuntime(
             }
             session.onHistoryProgress = null
             session.onHistoryCompleted = null
+            session.onPlaybackError = null
             session.onRefreshLive = null
             session.onPreloadTick = null
             session.onSeamlessAdopted = null
