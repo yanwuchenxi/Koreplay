@@ -4,4 +4,7 @@
     <attr name="buttonColor" format="reference" />
     <attr name="buttonRaised" format="reference" />
     <attr name="leading" format="reference" />
+    <attr name="primaryButtonText" format="reference" />
+    <attr name="secondaryButtonText" format="reference" />
+    <attr name="stackedMargin" format="reference" />
 </resources>
