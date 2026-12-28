@@ -30,11 +30,9 @@ internal object VpmMedia {
 
     private val cache = LinkedHashMap<String, Entry>()
 
-    fun sourceKey(moduleId: String): String = "vpm_media_" + sanitize(moduleId)
+    fun sourceKey(moduleId: String): String = "vpm_media_$moduleId"
 
     fun isMediaSource(key: String): Boolean = key.startsWith("vpm_media_")
-
-    fun sanitize(value: String): String = value.replace(Regex("[^A-Za-z0-9_]"), "_")
 
     /** 合成站源注册（hide=1 隐藏于站源列表，changeable=0 不可切换为首页源）。 */
     fun registerSource(moduleId: String, moduleName: String) {
@@ -66,6 +64,12 @@ internal object VpmMedia {
     fun open(moduleId: String, moduleName: String, media: ModuleMedia) {
         val chars = estimateChars(media)
         require(chars <= MAX_ITEM_CHARS) { "推送影片文本超过 4M 字符限制" }
+        cacheMedia(moduleId, media, chars)
+        registerSource(moduleId, moduleName)
+        VpmUiBridge.requestOpenDetail(sourceKey(moduleId), media.id, media.title, media.poster)
+    }
+
+    private fun cacheMedia(moduleId: String, media: ModuleMedia, chars: Int) {
         synchronized(cache) {
             cache.remove(cacheKey(moduleId, media.id))
             cache[cacheKey(moduleId, media.id)] = Entry(moduleId, media, chars)
@@ -77,8 +81,6 @@ internal object VpmMedia {
                 iterator.remove()
             }
         }
-        registerSource(moduleId, moduleName)
-        VpmUiBridge.requestOpenDetail(sourceKey(moduleId), media.id, media.title, media.poster)
     }
 
     fun spiderFor(sourceBean: SourceBean): Spider? {
@@ -117,10 +119,9 @@ internal object VpmMedia {
         val media = runCatching { resolver.restore("", mediaId) }
             .onFailure { VpmRuntime.log(moduleId, "media restore 异常：${it.javaClass.simpleName}") }
             .getOrNull() ?: return null
-        if (estimateChars(media) > MAX_ITEM_CHARS) return null
-        synchronized(cache) {
-            cache[cacheKey(moduleId, media.id)] = Entry(moduleId, media, estimateChars(media))
-        }
+        val chars = estimateChars(media)
+        if (chars > MAX_ITEM_CHARS || media.id != mediaId) return null
+        cacheMedia(moduleId, media, chars)
         return media
     }
 
