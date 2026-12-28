@@ -136,9 +136,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     private val main = Handler(Looper.getMainLooper())
     private val watchTimer = PlaybackWatchTimer()
     private var watchTimeActive = false
-    private var stallPosition = 0L
-    private var stallSinceMs = 0L
-    private var stallRequestId = -1
+    private val fallbackTimer = FallbackTimer()
+    private var playbackStarted = false
     private val ticker = object : Runnable {
         override fun run() {
             updateWatchTime()
@@ -148,17 +147,11 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                 (playState == VideoView.STATE_PREPARING || playState == VideoView.STATE_BUFFERING) &&
                 PlaybackPrefs.autoFallback
             ) {
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (stallRequestId != req.requestId || stallPosition != position) {
-                    stallRequestId = req.requestId
-                    stallPosition = position
-                    stallSinceMs = now
-                } else if (now - stallSinceMs >= 10_000L) {
-                    stallSinceMs = now
+                if (fallbackTimer.expired(android.os.SystemClock.elapsedRealtime(), position, playbackStarted, PlaybackPrefs.fallbackWait)) {
                     onPlaybackError?.invoke(req, position.takeIf { it > 0 } ?: req.startPositionMs)
                 }
             } else {
-                stallRequestId = -1
+                fallbackTimer.reset()
             }
             // 会话还在（未结束/未出错）就持续轮询，不依赖 playing，防止状态卡死
             val alive = playState != VideoView.STATE_IDLE &&
@@ -514,7 +507,11 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                 // 这里用底层真实状态兜底，否则拖动快进后播放按钮会永远停在暂停
                 playing = state == VideoView.STATE_PLAYING ||
                     (state == VideoView.STATE_BUFFERED && videoView.isPlaying)
-                if (playing) history?.start()
+                if (playing) {
+                    playbackStarted = true
+                    history?.start()
+                }
+                if (state != VideoView.STATE_PREPARING && state != VideoView.STATE_BUFFERING) fallbackTimer.reset()
                 when (state) {
                     VideoView.STATE_PREPARED -> {
                         preloadPreparedOnce = true
@@ -634,6 +631,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         segmentResumeAt = if (!request.isLive && (request.recoveringPlayback || PlaybackPrefs.resumeProgress)) {
             request.startPositionMs.coerceAtLeast(0L)
         } else 0L
+        fallbackTimer.reset()
+        playbackStarted = false
         this.request = request
         parseFrom = request.parseFrom.trim()
         canReparse = request.origin != null
@@ -1707,6 +1706,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         segmentResumeAt = if (!adopted.isLive && PlaybackPrefs.resumeProgress) {
             adopted.startPositionMs.coerceAtLeast(0L)
         } else 0L
+        fallbackTimer.reset()
+        playbackStarted = true
         this.request = adopted
         parseFrom = adopted.parseFrom.trim()
         canReparse = adopted.origin != null
