@@ -35,20 +35,22 @@ internal object VpmMedia {
     fun isMediaSource(key: String): Boolean = key.startsWith("vpm_media_")
 
     /** 合成站源注册（hide=1 隐藏于站源列表，changeable=0 不可切换为首页源）。 */
+    fun sourceBean(moduleId: String, moduleName: String): SourceBean = SourceBean().apply {
+        key = sourceKey(moduleId)
+        name = moduleName.ifBlank { moduleId }
+        api = "vpm-media://$moduleId"
+        ext = moduleId
+        type = 3
+        setSearchable(0)
+        setQuickSearch(0)
+        setFilterable(0)
+        setChangeable(0)
+        hide = 1
+    }
+
     fun registerSource(moduleId: String, moduleName: String) {
         runCatching {
-            ApiConfig.get().putModuleSource(SourceBean().apply {
-                key = sourceKey(moduleId)
-                name = moduleName.ifBlank { moduleId }
-                api = "vpm-media://$moduleId"
-                ext = moduleId
-                type = 3
-                setSearchable(0)
-                setQuickSearch(0)
-                setFilterable(0)
-                setChangeable(0)
-                hide = 1
-            })
+            ApiConfig.get().putModuleSource(sourceBean(moduleId, moduleName))
         }.onFailure { VpmRuntime.log(moduleId, "媒体站源注册失败：${it.javaClass.simpleName}") }
     }
 
@@ -61,7 +63,7 @@ internal object VpmMedia {
      * 存缓存并经桥打开详情。校验失败抛 IllegalArgumentException，
      * 由 PageHost.openMedia 转为 message 提示，不拖垮页面。
      */
-    fun open(moduleId: String, moduleName: String, media: ModuleMedia) {
+    fun open(moduleId: String, moduleName: String, media: ModuleMedia, opener: android.content.Context? = null) {
         val chars = estimateChars(media)
         require(chars <= MAX_ITEM_CHARS) { "推送影片文本超过 4M 字符限制" }
         cacheMedia(moduleId, media, chars)

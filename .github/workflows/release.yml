@@ -1,4 +1,4 @@
-name: Build and release APK
+name: YanPlay Build and release APK
 run-name: Incremental mobile release by @${{ github.actor }}
 
 on:
@@ -39,12 +39,12 @@ jobs:
     outputs:
       tag: ${{ steps.metadata.outputs.tag }}
     steps:
-      - name: Require main branch
+      - name: Require YanPlay branch
         env:
           REF: ${{ github.ref }}
         run: |
-          if [[ "$REF" != "refs/heads/main" ]]; then
-            echo "Release must be dispatched from main, got $REF" >&2
+          if [[ "$REF" != "refs/heads/yanplay-sovereign" && "$REF" != "refs/heads/main" ]]; then
+            echo "Release must be dispatched from yanplay-sovereign, got $REF" >&2
             exit 1
           fi
       - uses: actions/checkout@v4
@@ -290,7 +290,7 @@ jobs:
           mapfile -d '' -t release_assets < <(find "$release_dir" -type f ! -name 'release-notes.md' -print0 | sort -z)
           gh release create "$RELEASE_TAG" "${release_assets[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Koreplay $RELEASE_TAG" --notes-file "$release_dir/release-notes.md" \
+            --title "YanPlay $RELEASE_TAG" --notes-file "$release_dir/release-notes.md" \
             "${flags[@]}"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
       - name: Upload component release decisions

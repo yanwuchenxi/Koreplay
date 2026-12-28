@@ -33,7 +33,7 @@ import org.json.JSONObject
  * edgeToEdge+safeInsets、systemBars 申请与恢复、themeColors 与
  * moduleViewContext 经 [VpmPageHost] 与内嵌页共用。
  */
-class VpmPageActivity : ComponentActivity() {
+class VpmPageActivity : ComponentActivity(), me.jessyan.autosize.internal.CancelAdapt {
 
     private var page: ModulePage? = null
     private var host: VpmPageHost? = null
@@ -46,6 +46,7 @@ class VpmPageActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.github.tvbox.osc.util.AppManager.getInstance().addActivity(this)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val handled = page?.let { current ->
@@ -72,7 +73,7 @@ class VpmPageActivity : ComponentActivity() {
         val newInstance = intent.getStringExtra(EXTRA_INSTANCE).orEmpty()
         if (page != null && newModule == moduleId &&
             newRoute == currentRoute && newInstance == currentInstance &&
-            intent.getStringExtra(EXTRA_CONTENT).isNullOrEmpty()
+            intent.getStringExtra(EXTRA_CONTENT_TOKEN).isNullOrEmpty()
         ) {
             applyTaskDescription(intent)
             return
@@ -113,22 +114,20 @@ class VpmPageActivity : ComponentActivity() {
         }
 
         // 内容会话：entry.onContentOpen 创建页面，普通页走 pages().create。
-        val contentJson = intent.getStringExtra(EXTRA_CONTENT)
-        val handlerId = intent.getStringExtra(EXTRA_CONTENT_HANDLER).orEmpty()
+        val pending = intent.getStringExtra(EXTRA_CONTENT_TOKEN)?.let(VpmRuntime::takeContent)
+        val handlerId = pending?.handlerId.orEmpty()
         var route = routeExtra
-        val created: ModulePage? = if (!contentJson.isNullOrEmpty()) {
+        val created: ModulePage? = if (pending != null) {
             val rule = VpmRuntime.contentRule(moduleId, handlerId)
-            val item = runCatching { JSONObject(contentJson) }.getOrNull()
-            if (rule == null || item == null) {
+            if (rule == null || pending.moduleId != moduleId) {
                 null
             } else {
                 route = rule.route()
-                val queue = parseQueue(intent.getStringExtra(EXTRA_QUEUE))
                 val session = VpmContentHost(
                     rule = rule,
                     signer = VpmRuntime.signerOf(moduleId),
-                    itemData = item,
-                    queueData = queue,
+                    itemData = pending.item,
+                    queueData = pending.queue,
                     onClose = { finish() },
                 )
                 contentHost = session
@@ -312,12 +311,6 @@ class VpmPageActivity : ComponentActivity() {
         currentInstance = ""
     }
 
-    private fun parseQueue(text: String?): List<JSONObject> {
-        if (text.isNullOrEmpty()) return emptyList()
-        val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
-        return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
-    }
-
     private fun buildToolbar(
         page: ModulePage,
         moduleName: String,
@@ -367,11 +360,6 @@ class VpmPageActivity : ComponentActivity() {
             manifest.compactSheet(route) -> 52
             else -> manifest.json.optInt("sheetHeightPercent", 80).coerceIn(40, 90)
         }
-        val landscape = resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val effective = if (landscape) maxOf(percent, 80) else percent
-        val height = (resources.displayMetrics.heightPixels * effective / 100)
-            .coerceAtLeast(vpmDp(this, 240))
         val sheetContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -409,9 +397,17 @@ class VpmPageActivity : ComponentActivity() {
         root.addView(
             sheetContainer,
             FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, height, Gravity.BOTTOM,
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.BOTTOM,
             ),
         )
+        root.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            val available = (view.height - view.paddingTop - view.paddingBottom).coerceAtLeast(0)
+            val fraction = if (view.width > view.height) maxOf(percent, 80) else percent
+            val height = (available * fraction / 100).coerceAtLeast(vpmDp(this, 240)).coerceAtMost(available)
+            if (height > 0 && sheetContainer.layoutParams.height != height) {
+                sheetContainer.layoutParams = sheetContainer.layoutParams.apply { this.height = height }
+            }
+        }
         return root
     }
 
@@ -429,7 +425,7 @@ class VpmPageActivity : ComponentActivity() {
                     WindowInsetsCompat.Type.ime()
             )
             if (sheet) {
-                view.setPadding(safe.left, 0, safe.right, safe.bottom)
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
                 pageHost.updateInsets(Rect(safe.left, 0, safe.right, safe.bottom))
             } else if (edge) {
                 view.setPadding(0, 0, 0, 0)
@@ -482,6 +478,7 @@ class VpmPageActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        com.github.tvbox.osc.util.AppManager.getInstance().finishActivity(this)
         closeCurrentPage(releaseDetail = isFinishing)
         super.onDestroy()
     }
@@ -492,9 +489,7 @@ class VpmPageActivity : ComponentActivity() {
         const val EXTRA_INSTANCE = "vpm_instance"
         const val EXTRA_SELECTION = "vpm_selection"
         const val EXTRA_SHEET = "vpm_sheet"
-        const val EXTRA_CONTENT = "vpm_content"
-        const val EXTRA_CONTENT_HANDLER = "vpm_content_handler"
-        const val EXTRA_QUEUE = "vpm_queue"
+        const val EXTRA_CONTENT_TOKEN = "vpm_content_token"
         const val EXTRA_SLOT_PATH = "vpm_slot_path"
         const val EXTRA_DETAIL_TOKEN = "vpm_detail_token"
 

@@ -256,7 +256,7 @@ private class Tab private constructor(
     }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, AiSubtitle, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 internal sealed interface TmdbRoute {
@@ -1321,10 +1321,8 @@ fun MobileRoot() {
             }
             Page.ApiList, Page.LiveConfig, Page.ThemeSetting, Page.RfwTheme,
             Page.NavigationSetting, Page.PlaybackSetting, Page.WallpaperSetting,
-            Page.WallpaperLibrary, Page.DanmakuStyleSetting, Page.AiSubtitle,
-            Page.EpisodeRuleSetting, Page.TmdbConfig, Page.TmdbSourceMatch,
-            Page.ShortDramaSources, Page.Changelog, Page.Contributors,
-            Page.CacheManage, Page.LogSettings, Page.BackupSync -> "host.settings"
+            Page.WallpaperLibrary, Page.DanmakuStyleSetting, Page.EpisodeRuleSetting, Page.TmdbConfig, Page.TmdbSourceMatch,
+            Page.ShortDramaSources, Page.Changelog, Page.CacheManage, Page.LogSettings, Page.BackupSync -> "host.settings"
             else -> "host.vod"
         }
     }
@@ -1516,7 +1514,7 @@ fun MobileRoot() {
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.LiveConfig ||
                 page == Page.Extension ||
-                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting || page == Page.AiSubtitle ||
+                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
                 page == Page.Changelog || page == Page.CacheManage || page == Page.LogSettings || page == Page.BackupSync ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
@@ -1821,10 +1819,6 @@ fun MobileRoot() {
                                 onPlaybackSetting = {
                                     navForward = true
                                     page = Page.PlaybackSetting
-                                },
-                                onAiSubtitleSetting = {
-                                    navForward = true
-                                    page = Page.AiSubtitle
                                 },
                                 onChangelog = {
                                     navForward = true
@@ -2200,14 +2194,6 @@ fun MobileRoot() {
                 )
             }
 
-            Page.AiSubtitle -> WallpaperBackground(Modifier.fillMaxSize()) {
-                com.github.tvbox.osc.mobile.ui.settings.AiSubtitleSettingScreen(
-                    onBack = {
-                        navForward = false
-                        page = Page.Tabs
-                    },
-                )
-            }
 
             Page.EpisodeRuleSetting -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.settings.EpisodeRuleSettingScreen(onBack = {

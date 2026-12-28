@@ -148,7 +148,6 @@ object PlaybackPrefs {
             Hawk.put(KEY_BG_PLAY, value)
         }
 
-    private val crossAreaMiniState = mutableStateOf(Hawk.get(KEY_CROSS_AREA_MINI, true))
     /** 站内跨页面小窗总开关；默认开启，关掉后按返回会结束当前播放。 */
     private val crossAreaMiniState = mutableStateOf(runCatching { Hawk.get(KEY_CROSS_AREA_MINI, true) }.getOrDefault(true))
     var crossAreaMini: Boolean

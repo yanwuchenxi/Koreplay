@@ -947,6 +947,8 @@ fun DetailScreen(
                             vpmManageSlots = vpmManageSlots,
                             vpmHasBottomSlots = vpmHasBottomSlots,
                             onIntroScroll = { vpmIntroScrollY = it },
+                            onConfirmSharedResume = onConfirmSharedResume,
+                            onRejectSharedResume = onRejectSharedResume,
                         )
 
                         plotTabIndex -> state.tmdb?.let { tmdb ->
@@ -1304,6 +1306,8 @@ private fun IntroTab(
     /** 存在 episodes.after / detail.bottom 插槽时放宽外层滚动范围让其可达。 */
     vpmHasBottomSlots: Boolean = false,
     onIntroScroll: (Int) -> Unit = {},
+    onConfirmSharedResume: () -> Unit = {},
+    onRejectSharedResume: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
@@ -1547,7 +1551,7 @@ private fun IntroTab(
                                         val description = meta.overview.orEmpty()
                                         val still = com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(meta.stillPath, "w300")
                                         if (modern) {
-                                            ModernEpisodeCard(label, description, still, selected, playing, pick, url = episode.url)
+                                            ModernEpisodeCard(label, description, still, selected, playing, pick)
                                         } else {
                                             InlineRichEpisodeCell(label, description, still, selected, pick)
                                         }

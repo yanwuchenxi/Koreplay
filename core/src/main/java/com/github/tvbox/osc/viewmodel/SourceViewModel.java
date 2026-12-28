@@ -103,6 +103,14 @@ public class SourceViewModel extends ViewModel {
         resolvePushDetails = resolve;
     }
 
+    public interface DetailResponseListener { boolean onDetailResponse(String sourceKey, String body); }
+    private static volatile DetailResponseListener detailResponseListener;
+    public static void setDetailResponseListener(DetailResponseListener listener) { detailResponseListener = listener; }
+    private boolean notifyDetailResponse(String sourceKey, String body) {
+        DetailResponseListener listener = detailResponseListener;
+        return listener != null && body != null && !body.isEmpty() && listener.onDetailResponse(sourceKey, body);
+    }
+
     public SourceViewModel() {
         sortResult = new MutableLiveData<>();
         listResult = new MutableLiveData<>();
@@ -1047,6 +1055,7 @@ public class SourceViewModel extends ViewModel {
     }
 
     private void postDetailResponse(String text, SourceBean source, String id, boolean xmlFormat) {
+        if (!xmlFormat && notifyDetailResponse(source.getKey(), text)) return;
         AbsXml data = xmlFormat ? xml(null, text, source.getKey()) : json(null, text, source.getKey());
         if (!hasPlayableDetail(data) && source.isPush() && containsHttpPushUrl(id)) {
             data = createPushDetail(id, PUSH_FALLBACK);

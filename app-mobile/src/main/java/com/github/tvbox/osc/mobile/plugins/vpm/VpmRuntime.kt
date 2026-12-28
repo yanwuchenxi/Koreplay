@@ -14,7 +14,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.ContextThemeWrapper
 import android.view.View
 import androidx.activity.ComponentActivity
 import com.fongmi.vodplus.module.CrawlerEngine
@@ -104,6 +103,7 @@ class VpmPendingInstall internal constructor(
     internal val pack: ModulePackage,
     internal val stagedArchive: File,
     internal val previousVersionCode: Int,
+    internal val expectedRecord: VpmRuntime.Record?,
 )
 
 /**
@@ -168,6 +168,7 @@ object VpmRuntime {
 
     internal val fonts = VpmFonts()
     internal val settings = VpmSettings()
+    private val nativeLoaded = mutableSetOf<String>()
     private val records = LinkedHashMap<String, Record>()
 
     /**
@@ -216,9 +217,18 @@ object VpmRuntime {
 
     private val detailContexts = ConcurrentHashMap<String, DetailContext>()
 
+    internal class PendingContent(
+        val moduleId: String,
+        val handlerId: String,
+        val item: JSONObject,
+        val queue: List<JSONObject>,
+        val createdAt: Long,
+    )
+
+    private val pendingContents = LinkedHashMap<String, PendingContent>()
+
     @JvmStatic
     fun appContext(): Context = app
-
 
     internal fun installDetailCapture() {
         com.github.tvbox.osc.viewmodel.SourceViewModel.setDetailResponseListener { sourceKey, body ->
@@ -253,9 +263,21 @@ object VpmRuntime {
     private fun registryFile(): File = File(root(), "registry.json")
     private fun moduleDir(record: Record): File = File(root(), "modules/${record.id}/${record.digest}")
     private fun dataDir(id: String): File = File(root(), "data/$id").apply { mkdirs() }
-    private fun processAbi(): String =
-        (if (Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()) Build.SUPPORTED_64_BIT_ABIS
-        else Build.SUPPORTED_ABIS).firstOrNull() ?: "arm64-v8a"
+    internal fun processAbi(): String {
+        // Build.SUPPORTED_ABIS 是设备能力；转译环境里应用可能运行在另一 ABI。
+        val nativeDir = File(app.applicationInfo.nativeLibraryDir.orEmpty()).name
+        val installed = when (nativeDir) {
+            "arm64", "arm64-v8a" -> "arm64-v8a"
+            "arm", "armeabi-v7a" -> "armeabi-v7a"
+            "x86", "x86_64" -> nativeDir
+            else -> null
+        }
+        if (installed != null) return installed
+        return (if (Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()) Build.SUPPORTED_64_BIT_ABIS
+        else Build.SUPPORTED_ABIS).firstOrNull()?.takeIf {
+            it in setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        } ?: "arm64-v8a"
+    }
 
     /** Application.onCreate 调用：读注册表、挂前后台计数。模块入口不在此主动加载。 */
     fun init(application: Application) {
@@ -395,8 +417,8 @@ object VpmRuntime {
         val temp = File(file.parentFile, "registry.json.tmp")
         temp.writeText(JSONObject().put("modules", array).toString(), Charsets.UTF_8)
         if (!temp.renameTo(file)) {
-            file.writeText(temp.readText(Charsets.UTF_8), Charsets.UTF_8)
             temp.delete()
+            throw IOException("无法原子更新模块注册表")
         }
     }
 
@@ -593,6 +615,7 @@ object VpmRuntime {
                     signerChanged = existing != null && pack.signer != existing.signer,
                     pack = pack,
                     stagedArchive = staged,
+                    expectedRecord = existing,
                     previousVersionCode = existing?.manifest?.versionCode ?: 0,
                 )
             }
@@ -608,7 +631,7 @@ object VpmRuntime {
 
     /**
      * 原子切换到新版本：staging 解包完成后按 ID+摘要改名落位，失败保留旧版。
-     * 含原生库且旧实例已加载时，新版在下次启动生效（旧实例不强行替换）。
+     * 原生库无法在进程内可靠卸载，要求先停用并重启。
      */
     fun commitInstall(pending: VpmPendingInstall) {
         val manifest = pending.pack.manifest
@@ -616,6 +639,11 @@ object VpmRuntime {
         synchronized(lock) {
                 try {
                     val existing = records[manifest.id]
+                    // 确认框可能跨越其他安装或卸载。签名和版本绑定到准备时的不可变记录。
+                    check(existing === pending.expectedRecord) { "模块已发生变化，请重新选择安装包" }
+                    if (manifest.id in nativeLoaded) {
+                        throw IOException("模块已加载原生库，请停用并重启应用后再更新")
+                    }
                     if (existing != null && existing.enabled) {
                         conflictOf(manifest, excludeId = manifest.id)?.let { conflict ->
                             throw IllegalArgumentException(
@@ -638,8 +666,7 @@ object VpmRuntime {
                         }
                     }
                     val wasLoaded = existing?.entry != null
-                    val nativeSwap = wasLoaded && manifest.files.keys.any { it.endsWith(".so") }
-                    if (existing != null && !nativeSwap) stopRecordLocked(existing, uninstall = false)
+                    val wasReady = existing?.ready == true
                     // 新装/停用状态更新与已启用模块冲突时保持停用，不抢占皮肤与内置类型。
                     var startEnabled = existing?.enabled ?: true
                     if (startEnabled) {
@@ -658,8 +685,6 @@ object VpmRuntime {
                         enabled = startEnabled,
                         installedVersionCode = existing?.installedVersionCode ?: 0,
                     )
-                    records[manifest.id] = record
-                    saveRegistryLocked()
                     val startLifecycle = record.enabled && manifest.lifecycle && hostReady
                     if (existing != null) stopRecordLocked(existing, uninstall = false)
                     if (existing?.signer != record.signer) VpmProxy.forget(record.id)
@@ -694,7 +719,7 @@ object VpmRuntime {
                     refreshMediaSources()
                     updateDynamicShortcut()
                     VpmEvents.emit("modules")
-                    if (record.enabled && manifest.lifecycle && hostReady && !nativeSwap) {
+                    if (startLifecycle) {
                         if (ensureLoadedLocked(record)) {
                             dispatchInstallLocked(record, pending.previousVersionCode)
                             dispatchReadyLocked(record)
@@ -904,6 +929,8 @@ object VpmRuntime {
         }
     }
 
+    internal fun recordFor(id: String): Record? = synchronized(lock) { records[id] }
+
     internal fun engineOf(id: String): Pair<CrawlerEngine, ClassLoader>? {
         val record = synchronized(lock) { records[id] } ?: return null
         val engine = record.engine
@@ -964,6 +991,7 @@ object VpmRuntime {
                 ModuleEntry::class.java.classLoader,
                 manifest.skin.bundled(),
             )
+            if (nativeDir.isDirectory) nativeLoaded.add(record.id)
             val entryClass = loader.loadClass(manifest.entry)
             val entry = entryClass.getDeclaredConstructor().newInstance() as ModuleEntry
             val environment = Environment(record, loader)
@@ -1031,10 +1059,21 @@ object VpmRuntime {
 
     fun isDefaultHome(id: String): Boolean = _defaultHomeId.value == id
 
+    internal fun registeredSource(key: String): com.github.tvbox.osc.bean.SourceBean? {
+        if (VpmMedia.isMediaSource(key)) {
+            val moduleId = moduleIdForMediaKey(key) ?: return null
+            return VpmMedia.sourceBean(moduleId, manifestOf(moduleId)?.name.orEmpty())
+        }
+        val source = synchronized(lock) {
+            sources.values.firstOrNull { VpmEngines.sourceKey(it) == key || it.api == key }
+        } ?: return null
+        if (!isModuleEnabled(source.moduleId)) return null
+        return VpmEngines.toSourceBean(source)
+    }
+
     internal fun isModuleEnabled(id: String): Boolean =
         synchronized(lock) { records[id]?.enabled == true }
 
-    /** 已加载模块的类加载器；ModuleCalls 派发回调时据此设置 TCCL。 */
     @JvmStatic
     fun loaderOf(id: String): ClassLoader? =
         synchronized(lock) { records[id]?.loader }
@@ -1691,24 +1730,31 @@ object VpmRuntime {
             )
         }
         val intent = VpmPageActivity.intent(context, rule.module(), rule.route(), "")
-            .putExtra(VpmPageActivity.EXTRA_CONTENT, item.toString())
-            .putExtra(VpmPageActivity.EXTRA_CONTENT_HANDLER, rule.id())
-        if (queue.isNotEmpty()) {
-            val array = JSONArray()
-            var chars = 0
-            for (entry in queue.take(500)) {
-                val text = entry.toString()
-                if (chars + text.length > 400_000) break
-                chars += text.length
-                array.put(entry)
+        val token = java.util.UUID.randomUUID().toString()
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            pendingContents.entries.removeAll { now - it.value.createdAt > 5 * 60_000L }
+            while (pendingContents.size >= 16) {
+                pendingContents.remove(pendingContents.keys.firstOrNull() ?: break)
             }
-            intent.putExtra(VpmPageActivity.EXTRA_QUEUE, array.toString())
+            pendingContents[token] = PendingContent(rule.module(), rule.id(), item, queue.take(500), now)
         }
-        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return runCatching { context.startActivity(intent) }
-            .onFailure { log(rule.module(), "打开内容页失败：${it.javaClass.simpleName}") }
+        intent.putExtra(VpmPageActivity.EXTRA_CONTENT_TOKEN, token)
+        val foreground = context as? Activity ?: runCatching {
+            com.github.tvbox.osc.base.App.getInstance().currentActivity
+        }.getOrNull()?.takeUnless { it.isFinishing || it.isDestroyed }
+        val target = foreground ?: context
+        if (target !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { target.startActivity(intent) }
+            .onFailure {
+                synchronized(lock) { pendingContents.remove(token) }
+                log(rule.module(), "打开内容页失败：${it.javaClass.simpleName}${it.message?.let { m -> ":$m" }.orEmpty()}")
+            }
             .isSuccess
     }
+
+    internal fun takeContent(token: String): PendingContent? =
+        synchronized(lock) { pendingContents.remove(token) }
 
     internal fun contentRule(moduleId: String, handlerId: String): ContentRule? =
         synchronized(lock) {
@@ -1734,27 +1780,6 @@ object VpmRuntime {
     ) {
         mainHandler.post {
             val (moduleId, instanceId) = moduleForSourceKey(sourceKey) ?: return@post
-            val key = "$sourceKey|$itemId|$reference"
-            var session = playbackSessions[key]
-            if (session == null) {
-                val engine = engineTriple(
-                    synchronized(lock) { records[moduleId] } ?: return@post
-                )?.second ?: return@post
-                session = runCatching { engine.playback(instanceId, itemId, reference) }
-                    .onFailure { log(moduleId, "playback() 异常：${it.javaClass.simpleName}") }
-                    .getOrNull() ?: return@post
-                playbackSessions[key] = session
-            }
-            val bound = session
-            ModuleCalls.run(moduleId, "playback.report") {
-                bound.report(event, positionMs, paused)
-            }
-            if (event == PlaybackSession.Event.STOP) {
-                playbackSessions.remove(key)
-            }
-            if (event != PlaybackSession.Event.PROGRESS) {
-                VpmEvents.emit("playback")
-            }
             reportOnMain(moduleId, instanceId, sourceKey, itemId, reference, positionMs, completed, event)
         }
     }
@@ -1834,7 +1859,7 @@ object VpmRuntime {
         }
         synchronized(lock) {
             val source = sources.values.firstOrNull {
-                VpmEngines.sourceKey(it) == sourceKey
+                VpmEngines.sourceKey(it) == sourceKey || it.api == sourceKey
             } ?: return null
             if (records[source.moduleId]?.enabled != true) return null
             return source.moduleId to source.instanceId
@@ -1868,24 +1893,20 @@ object VpmRuntime {
      * 非 bundled 模块返回 base。按 base Activity 缓存包装上下文。
      */
     fun moduleViewContext(id: String, base: Context): Context {
-        // ModuleUi 组件要求 Material 主题，宿主 Activity 是 AppCompat 主题，统一包一层。
-        val themedBase = ContextThemeWrapper(
-            base, com.github.tvbox.osc.mobile.R.style.VpmModuleTheme,
-        )
-        val record = synchronized(lock) { records[id] } ?: return themedBase
-        if (!record.manifest.skin.bundled()) return themedBase
+        val record = synchronized(lock) { records[id] } ?: return base
+        if (!record.manifest.skin.bundled()) return base
         synchronized(lock) {
             if (record.viewContextBase?.get() === base) {
                 record.viewContext?.let { return it }
             }
         }
-        entryFor(id) ?: return themedBase
-        val loader = synchronized(lock) { record.loader } ?: return themedBase
+        entryFor(id) ?: return base
+        val loader = synchronized(lock) { record.loader } ?: return base
         val dir = moduleDir(record)
         val created = runCatching {
-            ModuleContext(themedBase, id, File(dir, "module.vpm"), dataDir(id), loader)
+            ModuleContext(base, id, File(dir, "module.vpm"), dataDir(id), loader)
         }.onFailure { log(id, "bundled 上下文创建失败：${it.javaClass.simpleName}") }
-            .getOrNull() ?: return themedBase
+            .getOrNull() ?: return base
         synchronized(lock) {
             record.viewContextBase = WeakReference(base)
             record.viewContext = created
@@ -2131,10 +2152,11 @@ object VpmRuntime {
         }
 
         override fun removeSource(moduleId: String, instanceId: String) {
-            synchronized(VpmRuntime.lock) { VpmRuntime.sources.remove("$moduleId/$instanceId") }
-            val key = VpmEngines.sourceKey(
-                ModuleSource(moduleId, instanceId, "", "", "")
-            )
+            val key = synchronized(VpmRuntime.lock) {
+                val removed = VpmRuntime.sources.remove("$moduleId/$instanceId")
+                removed?.let(VpmEngines::sourceKey)
+                    ?: VpmEngines.sourceKey(ModuleSource(moduleId, instanceId, "", "", ""))
+            }
             runCatching { ApiConfig.get().removeModuleSource(key) }
             VpmEngines.releaseKey(key)
         }
