@@ -1,0 +1,61 @@
+name: YanPlay seed 1.1.22 baseline into Releases
+run-name: Seed component baseline by @${{ github.actor }}
+
+# One-time: the 1.1.22 baseline came from local packaging, so no GitHub
+# Release carries it and Actions incremental builds would reset versions.
+# This copies the exact published packages from the public market (SHA-256
+# verified), creates the supported-UI and baseline releases, then proves
+# restore-release-baseline.py can read them back. Idempotent; no signing key.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [yanplay-sovereign]
+    paths:
+      - '.github/workflows/seed-baseline.yml'
+      - 'tools/ci/seed-baseline.py'
+      - 'tools/ci/seed-baseline/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: seed-baseline-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Seed baseline releases from the public market
+        run: python3 tools/ci/seed-baseline.py --stage "$RUNNER_TEMP/seed-baseline"
+      - name: Verify restore-release-baseline can read the seeded baseline
+        run: |
+          python3 tools/ci/test-release-baseline.py
+          python3 tools/ci/restore-release-baseline.py --root "$GITHUB_WORKSPACE" \
+            --dist "$RUNNER_TEMP/seed-dist" --published "$RUNNER_TEMP/seed-published"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          dist = Path(os.environ["RUNNER_TEMP"]) / "seed-dist"
+          published = Path(os.environ["RUNNER_TEMP"]) / "seed-published"
+          versions = json.loads((dist / "versions.json").read_text())
+          state = json.loads((dist / "baseline/state.json").read_text())
+          assert versions["hostVersion"] == "1.1.22", versions["hostVersion"]
+          assert state["hostVersion"] == "1.1.22" and len(state["plugins"]) == 24, state["hostVersion"]
+          packages = sorted(p.name for p in published.iterdir())
+          assert len(packages) == 25, packages  # 24 plugins + host APK
+          supported = sorted(p.name for p in (dist / "supported-ui").iterdir())
+          assert supported == ["ui-arm64-v8a-v1.1.1.koreplugin", "ui-armeabi-v7a-v1.1.1.koreplugin"], supported
+          print("restore verified: host 1.1.22, 24 baseline plugins, host APK, supported UI pins")
+          PY
+          {
+            echo '### 基线已种入 Release'
+            echo '- `yanplay-1.1.1`：supported UI 1.1.1 双 ABI 原件'
+            echo '- `yanplay-1.1.22-baseline`：mobile-release-state.json + 24 插件 + 本体 APK'
+            echo '- restore-release-baseline.py 已实测可读回 1.1.22 基线'
+          } >> "$GITHUB_STEP_SUMMARY"

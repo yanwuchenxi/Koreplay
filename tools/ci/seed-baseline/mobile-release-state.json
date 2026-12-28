@@ -1,0 +1,221 @@
+{
+  "versions": {
+    "hostApi": 1,
+    "hostVersion": "1.1.22",
+    "plugins": {
+      "ui": {
+        "api": 1,
+        "versions": {
+          "arm64-v8a": "1.1.20",
+          "armeabi-v7a": "1.1.7"
+        }
+      },
+      "java": {
+        "api": 1,
+        "versions": {
+          "arm64-v8a": "1.1.5",
+          "armeabi-v7a": "1.1.1"
+        }
+      },
+      "python": {
+        "api": 1,
+        "versions": {
+          "arm64-v8a": "1.1.8",
+          "armeabi-v7a": "1.1.3"
+        }
+      },
+      "node": {
+        "api": 1,
+        "versions": {
+          "arm64-v8a": "1.1.5",
+          "armeabi-v7a": "1.1.0"
+        }
+      },
+      "quickjs": {
+        "api": 1,
+        "versions": {
+          "arm64-v8a": "1.1.5",
+          "armeabi-v7a": "1.1.1"
+        }
+      },
+      "media3": {
+        "api": 1,
+        "versions": {
+          "arm64-v8a": "1.1.3",
+          "armeabi-v7a": "1.1.0"
+        }
+      },
+      "ijk": {
+        "api": 1,
+        "versions": {
+          "arm64-v8a": "1.1.3",
+          "armeabi-v7a": "1.1.0"
+        }
+      },
+      "mpv": {
+        "api": 1,
+        "versions": {
+          "arm64-v8a": "1.0.10",
+          "armeabi-v7a": "1.0.5"
+        }
+      }
+    },
+    "extensionApi": 1,
+    "extensions": {
+      "zhuiju": {
+        "versions": {
+          "arm64-v8a": "1.1.6",
+          "armeabi-v7a": "1.1.2"
+        }
+      },
+      "demo": {
+        "versions": {
+          "arm64-v8a": "1.1.5",
+          "armeabi-v7a": "1.1.1"
+        }
+      },
+      "nodeprojects": {
+        "versions": {
+          "arm64-v8a": "1.1.5",
+          "armeabi-v7a": "1.1.1"
+        }
+      },
+      "adblock": {
+        "versions": {
+          "arm64-v8a": "1.0.5",
+          "armeabi-v7a": "1.0.0"
+        }
+      }
+    }
+  },
+  "baseline": {
+    "fingerprintScheme": "content-v1",
+    "hostFingerprintScheme": "host-content-v1",
+    "hostFingerprint": "51f9025de209de7a611f66d0be86093ee6d14f03014a96b61d946fe6528c8765",
+    "hostVersion": "1.1.22",
+    "hostAbis": [
+      "arm64-v8a"
+    ],
+    "plugins": {
+      "adblock/arm64-v8a": {
+        "fingerprint": "6e196b180d7b58a828a1687d027cd5f7eec406350655d7db9e8c6a9f5e2d8cf4",
+        "version": "1.0.5"
+      },
+      "demo/arm64-v8a": {
+        "fingerprint": "7d2f317c03268adaaf3b0f94376a3a2ca609e6504348a731070eb4da2deb4d0e",
+        "version": "1.1.5"
+      },
+      "ijk/arm64-v8a": {
+        "fingerprint": "ef2fb8d0a82478b77ad05c35c3dbe40d40b262dfe626144db8927cbee0974a41",
+        "version": "1.1.3",
+        "sourceFingerprint": "deaaaf78bd88aacb3b69286c5ddafd4c25b30baebc5d68f98fa00aca278bbfd0"
+      },
+      "java/arm64-v8a": {
+        "fingerprint": "41e8b338669c4bc3a758f83fc49edfdff376942a51e3f5a03b33b675e556051f",
+        "version": "1.1.5"
+      },
+      "media3/arm64-v8a": {
+        "fingerprint": "1539a0b5e52111251043eddf94c1364eddbbbeb987308d794e887cbefbe917ac",
+        "version": "1.1.3",
+        "sourceFingerprint": "7e257b371baa136bbf99f3788310d3917630773404586b570a4baf25610ad9e5"
+      },
+      "mpv/arm64-v8a": {
+        "fingerprint": "bb5da65d4a6ef2eb737374ba13a8691b80f62bb17c255a456b51f5f6fec3642a",
+        "version": "1.0.10",
+        "sourceFingerprint": "ff71b9f60f6365a3a684313f2cbb6214f7796733be3e72fbe64fc66d35d2a26c"
+      },
+      "node/arm64-v8a": {
+        "fingerprint": "0a089fe6f80702597bcce639f7b73fed32c143f742bb5c14483093ea5c21a029",
+        "version": "1.1.5"
+      },
+      "nodeprojects/arm64-v8a": {
+        "fingerprint": "90ac51cf39e650f822db7febadc89825c0d3e445421dfeafef235d5980ee6065",
+        "version": "1.1.5"
+      },
+      "python/arm64-v8a": {
+        "fingerprint": "afc7e4162bce9dea651be28b42e3ffe4232b2415c17ad1b395d9fcbac3db1647",
+        "version": "1.1.8"
+      },
+      "quickjs/arm64-v8a": {
+        "fingerprint": "7dc1f2b74a1cb24a46a64686b223a0d48927b4a834aa156f1cbdade5f5396b5f",
+        "version": "1.1.5"
+      },
+      "ui/arm64-v8a": {
+        "fingerprint": "8f2f6daa88bc65ebd426cd51a5a8a308f8f060ae91a54c414ccc568b2a750978",
+        "version": "1.1.20"
+      },
+      "zhuiju/arm64-v8a": {
+        "fingerprint": "d1d9a1b4f01126deaf2bb8c0c06ea9046a26db5b2da8918b74464785b232fc6f",
+        "version": "1.1.6"
+      },
+      "adblock/armeabi-v7a": {
+        "fingerprint": "de06ed5b273e22d2528760aeb8e27a30486bb89e1e30892d76e7b2aae92c3c05",
+        "version": "1.0.0"
+      },
+      "demo/armeabi-v7a": {
+        "fingerprint": "7d2f317c03268adaaf3b0f94376a3a2ca609e6504348a731070eb4da2deb4d0e",
+        "version": "1.1.1"
+      },
+      "ijk/armeabi-v7a": {
+        "fingerprint": "f90f7a0bf48213ee5f68612fc9a19960313b6ff2f5ce6fe9d128a8036bc2c47e",
+        "version": "1.1.0",
+        "sourceFingerprint": "82500c3b0d54496b6e45689a309fe2c727a63a63b8e4a8a7dd391a65b7c2b729"
+      },
+      "java/armeabi-v7a": {
+        "fingerprint": "41e8b338669c4bc3a758f83fc49edfdff376942a51e3f5a03b33b675e556051f",
+        "version": "1.1.1"
+      },
+      "media3/armeabi-v7a": {
+        "fingerprint": "e8d3064db646c676d88f0348d45162a885102c99d7792f4959c537a7915ba425",
+        "version": "1.1.0",
+        "sourceFingerprint": "82c28ecb11cf5e0cd6974eb94d7fa823333c34890fb92f12ed4e063648c05fa9"
+      },
+      "mpv/armeabi-v7a": {
+        "fingerprint": "a1c6659fd58f869001b600dd0fb73b965656cd917d60acc1fd1086a019e39411",
+        "version": "1.0.5",
+        "sourceFingerprint": "3a5dedcb63b07f4cb9746b5d37598ee76abee3513564c4b62c4e207aaaa7abdd"
+      },
+      "node/armeabi-v7a": {
+        "fingerprint": "ea41baf9055d651b98dcaf48c289ec1596f80e56ead0efd755e40342d50dad22",
+        "version": "1.1.0"
+      },
+      "nodeprojects/armeabi-v7a": {
+        "fingerprint": "90ac51cf39e650f822db7febadc89825c0d3e445421dfeafef235d5980ee6065",
+        "version": "1.1.1"
+      },
+      "python/armeabi-v7a": {
+        "fingerprint": "8b99556ca6223a4f1e00d92b029b15cd65fadfe18ee89a7610e3c887b20002d4",
+        "version": "1.1.3"
+      },
+      "quickjs/armeabi-v7a": {
+        "fingerprint": "40bf61c210f03a90a8db7a9562a31d3fe17c9ea8b31be1234e65fdaf3079712d",
+        "version": "1.1.1"
+      },
+      "ui/armeabi-v7a": {
+        "fingerprint": "dd8a98e4d9a15d68486719e6869eb6aa0c01729d4afb33ad58369af2421919b1",
+        "version": "1.1.7"
+      },
+      "zhuiju/armeabi-v7a": {
+        "fingerprint": "d1d9a1b4f01126deaf2bb8c0c06ea9046a26db5b2da8918b74464785b232fc6f",
+        "version": "1.1.2"
+      }
+    },
+    "sourceCommit": "80f61ec4f00ce0ad3f3088cf0ff11ec8be8b9082",
+    "sourceFingerprintScheme": "player-inputs-v1",
+    "componentInputs": {
+      "host": "e5fda21ae2f383303f4b1fd6b1c0aecb4bf5b7b2b5317b2ee1b9b3a7198b2152",
+      "adblock/arm64-v8a": "fc4bc77f851fc93aa37a995de92e1f3cc2185e0c0eddcceabc96ecf96fc3e34d",
+      "demo/arm64-v8a": "75e550d9e01d59022e0aad0ff10f65ce103fad3847b76e70861d2b6ff47f7954",
+      "ijk/arm64-v8a": "6940ac089a5d5e3ed7acbf3957935d2e5594ec6ae6ac3234db75aacbff5d988d",
+      "java/arm64-v8a": "5bb7fd15b6ff422fb2a0a48696e48bde8a93580966b78e9fe24e3ceab46241ce",
+      "media3/arm64-v8a": "7f3ef9f424174ea11de3e3b0e8b1c04aa7bb02d1fb079ee60e309e5bfb448ca5",
+      "mpv/arm64-v8a": "d32c56c342475b3a32c9a7b7fe57735c2d448cc191342a9cc11bbc6194b3feea",
+      "node/arm64-v8a": "16f387fba1e684f26347770fe72956f4abadf32ac8009dd5b104b60b4e55b0e0",
+      "nodeprojects/arm64-v8a": "2b0a43149a7b8179f9c04a09ed851c12cb6854412ee2b56424c9ea6d3887b61e",
+      "python/arm64-v8a": "c8674e98db742593feba1bfc442e1d38c037530bcd054e3ded49acc265ae2df2",
+      "quickjs/arm64-v8a": "e6ea3aab6fbc9267723f696fe8cda1462c50a28d2a7a9c74d9012fb972f125de",
+      "ui/arm64-v8a": "306e7248d8fc9effd186533b2d2e7d17a01456cf582fc93cb4473e1b1c0e403f",
+      "zhuiju/arm64-v8a": "758468242062a7a47ad9aef0faa867be5cc9f34a7f31e878df19ccddbdf77084"
+    }
+  }
+}
