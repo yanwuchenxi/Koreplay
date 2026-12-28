@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -340,21 +339,12 @@ private fun RfwHomeViewport(
     val hasCategoryPage = remember(compiled) { compiled.runtime.has(CATEGORY_PAGE) }
     var categoryOpen by androidx.compose.runtime.saveable.rememberSaveable(compiled.theme.id) { mutableStateOf(false) }
     val showCategory = hasCategoryPage && (categoryOpen || state.canGoBack)
-    val categoryGrid = rememberLazyListState()
-    var categoryTypeId by androidx.compose.runtime.saveable.rememberSaveable(compiled.theme.id) { mutableStateOf("") }
-    LaunchedEffect(state.selectedTypeId, showCategory) {
-        // 换了分类才回到顶部；从详情页回来不动
-        if (showCategory && state.selectedTypeId != categoryTypeId) {
-            categoryTypeId = state.selectedTypeId
-            categoryGrid.scrollToItem(0)
-        }
-    }
-    var lastFilters by remember { mutableStateOf(state.selectedFilters) }
-    LaunchedEffect(state.selectedFilters) {
-        if (state.selectedFilters == lastFilters) return@LaunchedEffect
-        lastFilters = state.selectedFilters
-        if (showCategory && categoryGrid.firstVisibleItemIndex > 0) categoryGrid.scrollToItem(1)
-    }
+    // 滚动位置按「站源+根分类+文件夹栈+筛选」保存恢复（与经典/现代同一份记录）：
+    // 下钻一层 key 变、网格状态按新 key 重建（新层从顶部或它自己的旧位置开始），
+    // 返回时 key 变回上一层、恢复进入文件夹前的位置，不再强制回顶部。
+    // 主网格与二级分类网格是两个面，key 后缀区分，各记各的。
+    val scrollKey = com.github.tvbox.osc.mobile.ui.home.HomeScrollStore.keyOf(state) + "|" + compiled.theme.id
+    val categoryGrid = com.github.tvbox.osc.mobile.ui.home.rememberHomeListState("$scrollKey|cat")
     LaunchedEffect(showCategory) { currentCallbacks.onSubPage(showCategory) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { currentCallbacks.onSubPage(false) } }
     // 只有首页本身在前台可见时才拦截返回键；进 TMDB 详情覆盖层或切到别的页面时放行，
@@ -524,7 +514,7 @@ private fun RfwHomeViewport(
     }
     val viewPadding = options.viewPadding ?: realPadding
 
-    val gridState = rememberLazyListState()
+    val gridState = com.github.tvbox.osc.mobile.ui.home.rememberHomeListState("$scrollKey|main")
     val hazeState = rememberHazeState()
     // 二级分类页独立采样状态：与首页共用会让分类页胶囊同时采到首页网格（两层 z=0 源叠画）
     val categoryHazeState = rememberHazeState()

@@ -62,6 +62,11 @@ data class HomeUiState(
     val classes: List<CategoryItem> = emptyList(),
     val selectedTypeId: String = "",
     val canGoBack: Boolean = false,
+    /**
+     * 文件夹栈路径：首段是根分类 id，其后每段「站源\0文件夹 id」。
+     * 界面据此按层保存/恢复滚动位置，下钻再返回不回顶部。
+     */
+    val folderPath: List<String> = emptyList(),
     val filters: List<FilterGroup> = emptyList(),
     val selectedFilters: Map<String, String> = emptyMap(),
     val showFilters: Boolean = true,

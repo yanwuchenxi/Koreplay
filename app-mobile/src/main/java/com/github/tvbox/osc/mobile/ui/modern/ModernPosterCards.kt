@@ -53,7 +53,7 @@ fun ModernPosterCard(
                 .clip(shape)
                 .border(0.6.dp, palette.separator, shape),
         ) {
-            ModernPoster(item.pic, item.name, Modifier.fillMaxSize())
+            ModernPoster(item.pic, item.name, Modifier.fillMaxSize(), placeholderIcon = if (!item.action.isNullOrBlank() || item.isCategoryEntry) ModernIcons.Folder else null)
             val year = item.yearText.ifBlank { if (item.year > 0) "${item.year}" else "" }
             if (year.isNotBlank() && !oval) {
                 PosterCornerLabel(year, Modifier.align(Alignment.TopEnd))
@@ -124,7 +124,7 @@ fun ModernBannerCard(item: VodItem, modifier: Modifier = Modifier, onClick: () -
     val shape = themedShape(14.dp)
     Column(modifier.modernClick(pressed = 0.97f, onLongClick = onLongClick, onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).border(0.6.dp, palette.separator, shape)) {
-            ModernPoster(item.pic, item.name, Modifier.fillMaxSize())
+            ModernPoster(item.pic, item.name, Modifier.fillMaxSize(), placeholderIcon = if (!item.action.isNullOrBlank() || item.isCategoryEntry) ModernIcons.Folder else null)
             if (item.note.isNotBlank()) {
                 PosterCornerLabel(stripTags(item.note), Modifier.align(Alignment.TopEnd))
             }

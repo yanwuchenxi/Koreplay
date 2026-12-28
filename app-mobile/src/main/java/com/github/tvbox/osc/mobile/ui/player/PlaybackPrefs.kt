@@ -49,6 +49,12 @@ object PlaybackPrefs {
     private const val KEY_MPV_INTERPOLATION = "mobile_mpv_interpolation"
     private const val KEY_MPV_CACHE = "mobile_mpv_cache"
     private const val KEY_MPV_TLS_SKIP_VERIFY = "mobile_mpv_tls_skip_verify"
+    private const val KEY_MPV_ANIME4K = "mobile_mpv_anime4k"
+    private const val KEY_MPV_BRIGHTNESS = "mobile_mpv_brightness"
+    private const val KEY_MPV_CONTRAST = "mobile_mpv_contrast"
+    private const val KEY_MPV_SATURATION = "mobile_mpv_saturation"
+    private const val KEY_MPV_HUE = "mobile_mpv_hue"
+    private const val KEY_MPV_GAMMA = "mobile_mpv_gamma"
 
     const val STYLE_CLASSIC = 0
     const val STYLE_CINEMA = 1
@@ -312,6 +318,32 @@ object PlaybackPrefs {
         get() = Hawk.get(KEY_MPV_TLS_SKIP_VERIFY, false)
         set(value) { Hawk.put(KEY_MPV_TLS_SKIP_VERIFY, value) }
 
+    /** Anime4K 超分：0 关（默认），1 快速（S 级），2 均衡（M 级） */
+    var mpvAnime4k: Int
+        get() = Hawk.get(KEY_MPV_ANIME4K, 0).coerceIn(0, 2)
+        set(value) { Hawk.put(KEY_MPV_ANIME4K, value.coerceIn(0, 2)) }
+
+    // 画面调节（mpv brightness/contrast/saturation/hue/gamma，-100..100，0 为原样）
+    var mpvBrightness: Int
+        get() = Hawk.get(KEY_MPV_BRIGHTNESS, 0).coerceIn(-100, 100)
+        set(v) { Hawk.put(KEY_MPV_BRIGHTNESS, v.coerceIn(-100, 100)) }
+    var mpvContrast: Int
+        get() = Hawk.get(KEY_MPV_CONTRAST, 0).coerceIn(-100, 100)
+        set(v) { Hawk.put(KEY_MPV_CONTRAST, v.coerceIn(-100, 100)) }
+    var mpvSaturation: Int
+        get() = Hawk.get(KEY_MPV_SATURATION, 0).coerceIn(-100, 100)
+        set(v) { Hawk.put(KEY_MPV_SATURATION, v.coerceIn(-100, 100)) }
+    var mpvHue: Int
+        get() = Hawk.get(KEY_MPV_HUE, 0).coerceIn(-100, 100)
+        set(v) { Hawk.put(KEY_MPV_HUE, v.coerceIn(-100, 100)) }
+    var mpvGamma: Int
+        get() = Hawk.get(KEY_MPV_GAMMA, 0).coerceIn(-100, 100)
+        set(v) { Hawk.put(KEY_MPV_GAMMA, v.coerceIn(-100, 100)) }
+
+    fun resetMpvPicture() {
+        listOf(KEY_MPV_BRIGHTNESS,KEY_MPV_CONTRAST,KEY_MPV_SATURATION,KEY_MPV_HUE,KEY_MPV_GAMMA).forEach{Hawk.delete(it)}
+    }
+
     fun reset() {
         Hawk.delete(com.github.tvbox.osc.player.ExoPlayer.VIDEO_DECODE_KEY)
         Hawk.delete(com.github.tvbox.osc.player.ExoPlayer.AUDIO_DECODE_KEY)
@@ -327,7 +359,8 @@ object PlaybackPrefs {
             KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_SEEK_SENSITIVITY, KEY_GESTURE_LEVEL,
             KEY_ONLINE_SUB_SOURCE, KEY_ONLINE_SUB_AUTO_SEARCH, KEY_ONLINE_SUB_AUTO_MOUNT,
             KEY_MPV_HWDEC, KEY_MPV_RENDERER, KEY_MPV_SCALE,
-            KEY_MPV_DEBAND, KEY_MPV_INTERPOLATION, KEY_MPV_CACHE, KEY_MPV_TLS_SKIP_VERIFY,
+            KEY_MPV_DEBAND, KEY_MPV_INTERPOLATION, KEY_MPV_CACHE, KEY_MPV_TLS_SKIP_VERIFY, KEY_MPV_ANIME4K,
+            KEY_MPV_BRIGHTNESS, KEY_MPV_CONTRAST, KEY_MPV_SATURATION, KEY_MPV_HUE, KEY_MPV_GAMMA,
         ).forEach { Hawk.delete(it) }
         backgroundPlayState.value = false
         controlStyle = STYLE_CLASSIC

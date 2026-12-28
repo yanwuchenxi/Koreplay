@@ -1104,7 +1104,7 @@ private fun CustomSourceEditDialog(
     val context = LocalContext.current
     var name by remember(record.id) { mutableStateOf(record.name) }
     var key by remember(record.id) { mutableStateOf(record.key) }
-    var api by remember(record.id) { mutableStateOf(record.apiUrl.orEmpty()) }
+    var api by remember(record.id) { mutableStateOf(com.github.tvbox.osc.mobile.ui.local.LocalConfig.editableUrl(record.apiUrl.orEmpty())) }
     var ext by remember(record.id) { mutableStateOf(record.ext.orEmpty()) }
     var header by remember(record.id) { mutableStateOf(record.header.orEmpty()) }
     var type by remember(record.id) { mutableIntStateOf(record.siteType ?: 4) }
@@ -1123,7 +1123,7 @@ private fun CustomSourceEditDialog(
                     record.copy(
                         name = name.trim(),
                         key = key.trim(),
-                        apiUrl = if (isHttp) api.trim() else null,
+                        apiUrl = if (isHttp) com.github.tvbox.osc.mobile.ui.local.LocalConfig.storedUrl(api.trim()) else null,
                         siteType = if (isHttp) type else record.siteType,
                         ext = ext.trim().takeIf { it.isNotBlank() },
                         header = header.trim().takeIf { it.isNotBlank() },

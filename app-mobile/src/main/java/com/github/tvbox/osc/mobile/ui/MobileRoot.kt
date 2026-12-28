@@ -764,6 +764,10 @@ fun MobileRoot() {
             "MobileVodClick",
             "tap source=${item.sourceKey} id=${item.id} name=${item.name} tag=${item.tag} action=${item.action}",
         )
+        com.github.tvbox.osc.util.LOG.trace(
+            "click", item.sourceKey.ifEmpty { homeState.sourceKey }, null, "点击条目",
+            "id=${item.id} name=${item.name} tag=${item.tag} action=${item.action}",
+        )
         val configPage = com.github.tvbox.osc.mobile.node.NodeConfigNavigation.itemUrl(
             item.sourceKey.ifEmpty { homeState.sourceKey }, item.pic, item.id,
         )
@@ -785,6 +789,12 @@ fun MobileRoot() {
                         item = item,
                         source = actionSource,
                         onRefresh = { homeVm.refresh() },
+                        // 扫描生成配置类动作改了配置本身：重读接口配置重建站点列表，
+                        // 语义同长按 logo 的强制刷新接口（本地配置不走缓存、现读现发）
+                        onReloadConfig = {
+                            activity?.let { homeVm.load(it, force = true) }
+                            apiVm.refresh()
+                        },
                         onOpenWebview = { url, title ->
                             enterWebview(url, title)
                         },

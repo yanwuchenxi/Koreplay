@@ -96,6 +96,16 @@ class MobileReleaseVersionTests(unittest.TestCase):
         self.assertEqual(sorted(result["changedPlugins"]), ["python/arm64-v8a", "ui/arm64-v8a"])
         self.assertEqual(result["versions"]["plugins"]["python"]["versions"]["arm64-v8a"], "1.0.1")
 
+    def test_host_coupled_covers_ui_and_extensions_only(self):
+        current = copy.deepcopy(self.current)
+        current["extensions"] = {identity: {"versions": {abi: "1.0.0" for abi in mobile_release.ABIS}}
+                                 for identity in ("adblock", "zhuiju", "demo", "nodeprojects")}
+        for identity in ("ui", "adblock", "zhuiju", "demo", "nodeprojects"):
+            self.assertTrue(mobile_release.host_coupled([f"{identity}/arm64-v8a"], current), identity)
+        for identity in ("mpv", "python", "java", "node", "quickjs", "media3", "ijk"):
+            self.assertFalse(mobile_release.host_coupled([f"{identity}/arm64-v8a"], current), identity)
+        self.assertFalse(mobile_release.host_coupled([], current))
+
     def test_preplanned_host_bump_without_content_change(self):
         preplanned = copy.deepcopy(self.current)
         preplanned["hostVersion"] = "1.0.1"

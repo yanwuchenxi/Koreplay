@@ -170,6 +170,11 @@ public class Spider {
         return null;
     }
 
+    /** 带弹窗输入值的动作；旧 jar 只实现单参版时默认丢弃 value。 */
+    public String action(String action, String value) {
+        return action(action);
+    }
+
     /** Optional source extension protocol; old jars need not implement it. */
     public String callExtension(String method, Map<String, Object> args) throws Exception {
         java.lang.reflect.Method target;

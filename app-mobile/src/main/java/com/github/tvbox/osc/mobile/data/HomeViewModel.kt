@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -110,6 +112,12 @@ class HomeViewModel : ViewModel() {
 
     /** listResult 是共用的，同一时刻只允许一个分类请求在飞 */
     private val listMutex = Mutex()
+
+    /** 文件夹空封面补图：会话缓存（含失败空值，不重试风暴）+ 在飞去重 + 限并发 */
+    private val folderCoverCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val folderCoverInFlight: MutableSet<String> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+    private val folderCoverSemaphore = Semaphore(3)
     /** UI 末尾监听和首屏自动补页可能同时回调，补页入口必须不可重入。 */
     private val loadMoreMutex = Mutex()
     /** 串行落盘自定义站源的排序、置顶和删除，防止连续操作写盘乱序。 */
@@ -127,6 +135,15 @@ class HomeViewModel : ViewModel() {
     private var shownSnapshotSavedAt = 0L
 
     init {
+        // 文件夹封面为空时异步补子项首图（经典/现代/DIY 共用 state，一处补齐三处生效）
+        viewModelScope.launch {
+            _state.collect { s ->
+                if (!sourcesReady || s.phase != LoadPhase.Ready) return@collect
+                enrichFolderCovers(s.items)
+                enrichFolderCovers(s.recommend)
+                s.sections.values.forEach { enrichFolderCovers(it.items) }
+            }
+        }
         // 界面挂载时已经在后台预读了快照：读好了就在 ViewModel 创建时直接铺上，首帧就是上次的首页
         if (CachePrefs.homeInstant) {
             val apiUrl = Hawk.get(HawkConfig.API_URL, "")
@@ -200,6 +217,7 @@ class HomeViewModel : ViewModel() {
             it.copy(
                 selectedTypeId = typeId,
                 canGoBack = false,
+                folderPath = emptyList(),
                 sourceStyle = declaredStyle ?: categoryStyle(typeId),
             )
         }
@@ -231,6 +249,9 @@ class HomeViewModel : ViewModel() {
             it.copy(
                 selectedTypeId = id,
                 canGoBack = true,
+                // 文件夹栈路径：首段根分类，其后每层「站源\0文件夹 id」，界面按层记滚动位置
+                folderPath = (snapshot.folderPath.ifEmpty { listOf(snapshot.selectedTypeId) }) +
+                    (folderSourceKey + "\u0000" + id),
                 filters = emptyList(),
                 selectedFilters = emptyMap(),
             )
@@ -248,6 +269,8 @@ class HomeViewModel : ViewModel() {
             it.copy(
                 selectedTypeId = snapshot.typeId,
                 canGoBack = levelStack.isNotEmpty(),
+                // 退一层：路径去掉末段（退到根时只剩根分类段，与进入前同 key，滚动位置对得上）
+                folderPath = it.folderPath.dropLast(1),
                 items = snapshot.items,
                 page = snapshot.page,
                 pageCount = snapshot.pageCount,
@@ -597,6 +620,7 @@ class HomeViewModel : ViewModel() {
                     sourceName = bean.name,
                     apiLogo = ApiConfig.get().logo.orEmpty().ifEmpty { it.apiLogo },
                     canGoBack = false,
+                    folderPath = emptyList(),
                 )
             }
         } else {
@@ -765,6 +789,7 @@ class HomeViewModel : ViewModel() {
                 classes = emptyList(),
                 selectedTypeId = "",
                 canGoBack = false,
+                folderPath = emptyList(),
                 filters = emptyList(),
                 selectedFilters = emptyMap(),
                 showFilters = showFiltersOf(key),
@@ -837,6 +862,7 @@ class HomeViewModel : ViewModel() {
                 classes = classes,
                 selectedTypeId = first,
                 canGoBack = false,
+                folderPath = emptyList(),
                 filters = emptyList(),
                 selectedFilters = emptyMap(),
                 showFilters = showFiltersOf(snapshot.sourceKey),
@@ -1298,6 +1324,79 @@ class HomeViewModel : ViewModel() {
         }
     }
 
+    private fun enrichFolderCovers(items: List<VodItem>) {
+        // 单批上限防几百个文件夹排队打爆源；其余滚动/切分类时再补
+        items.asSequence()
+            .filter { it.isCategoryEntry && it.pic.isBlank() && it.action.isNullOrBlank() && it.id.isNotBlank() }
+            .take(60)
+            .forEach { item ->
+                val key = item.sourceKey + "|" + item.id
+                val cached = folderCoverCache[key]
+                if (cached != null) {
+                    applyFolderCover(key, cached)
+                } else if (folderCoverInFlight.add(key)) {
+                    viewModelScope.launch {
+                        try {
+                            val pic = folderCoverSemaphore.withPermit {
+                                withTimeoutOrNull(12_000L) {
+                                    fetchFolderCover(item.sourceKey, item.id, depth = 0)
+                                }.orEmpty()
+                            }
+                            folderCoverCache[key] = pic
+                            applyFolderCover(key, pic)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            folderCoverCache[key] = ""
+                            applyFolderCover(key, "")
+                        } finally {
+                            folderCoverInFlight.remove(key)
+                        }
+                    }
+                }
+            }
+    }
+
+    /** 取文件夹子项首个有封面者；子项全是空封面文件夹时递归一层 */
+    private suspend fun fetchFolderCover(sourceKey: String, id: String, depth: Int): String {
+        val requestSource = SourceViewModel()
+        activeListSources += requestSource
+        val movie = try {
+            requestSource.listResult.request {
+                withContext(Dispatchers.IO) { requestSource.getList(sourceKey, id, 1, emptyMap()) }
+            }?.movie
+        } finally {
+            activeListSources -= requestSource
+        }
+        val videos = movie?.videoList.orEmpty()
+        videos.firstOrNull { !it.pic.isNullOrBlank() }?.pic?.let { return it }
+        if (depth < 1) {
+            val child = videos.firstOrNull { (it.tag == "folder" || it.tag == "cover") && !it.id.isNullOrBlank() }
+            if (child != null) {
+                return fetchFolderCover(
+                    child.sourceKey.orEmpty().ifEmpty { sourceKey }, child.id.orEmpty(), depth + 1,
+                )
+            }
+        }
+        return ""
+    }
+
+    private fun applyFolderCover(key: String, pic: String) {
+        val shown = pic.ifBlank { FOLDER_PLACEHOLDER_PIC }
+        fun patch(list: List<VodItem>): List<VodItem> =
+            if (list.none { it.pic.isBlank() && it.sourceKey + "|" + it.id == key }) list
+            else list.map {
+                if (it.pic.isBlank() && it.sourceKey + "|" + it.id == key) it.copy(pic = shown) else it
+            }
+        _state.update { s ->
+            s.copy(
+                items = patch(s.items),
+                recommend = patch(s.recommend),
+                sections = s.sections.mapValues { (_, sec) -> sec.copy(items = patch(sec.items)) },
+            )
+        }
+    }
+
     private suspend fun fetchList(sortData: MovieSort.SortData, page: Int): Movie? = listMutex.withLock {
         val requestSource = SourceViewModel()
         activeListSources += requestSource
@@ -1415,7 +1514,10 @@ class HomeViewModel : ViewModel() {
         return VodItem(
             id = id,
             name = video.name.orEmpty(),
-            pic = video.pic.orEmpty(),
+            // 工具/action 条目没封面时给内置工具图，不再空海报占位
+            pic = video.pic.orEmpty().ifBlank {
+                if (video.action.isNullOrBlank()) "" else TOOL_PLACEHOLDER_PIC
+            },
             note = video.note.orEmpty(),
             year = video.year,
             type = video.type.orEmpty(),
@@ -1636,6 +1738,8 @@ class HomeViewModel : ViewModel() {
     private companion object {
         /** 分类请求的最长等待：源不回包时放掉互斥锁，别把后面所有分类一起卡住 */
         const val RequestTimeoutMs = 30_000L
+        const val TOOL_PLACEHOLDER_PIC = "file:///android_asset/placeholder_tool.png"
+        const val FOLDER_PLACEHOLDER_PIC = "file:///android_asset/placeholder_folder.png"
 
         /** 一天内的快照冷启动后原样保留；再旧的接口就绪后照常换成最新 */
         const val KeepSnapshotMs = 24L * 60 * 60 * 1000

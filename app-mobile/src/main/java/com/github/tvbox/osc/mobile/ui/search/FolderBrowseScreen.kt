@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
@@ -121,7 +120,10 @@ private fun FolderGrid(
     onOpenItem: (VodItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val gridState = rememberLazyGridState()
+    // 按文件夹栈路径保存/恢复滚动位置：下钻再返回回到原位，不回顶部
+    val gridState = com.github.tvbox.osc.mobile.ui.home.rememberHomeGridState(
+        "browse|" + state.pathKey, state.items.size,
+    )
     val currentOnLoadMore by rememberUpdatedState(onLoadMore)
     val itemCount by rememberUpdatedState(state.items.size)
     LaunchedEffect(gridState) {

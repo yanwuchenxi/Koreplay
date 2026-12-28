@@ -123,9 +123,6 @@
     void *(**On*Event);
     void *(**On*Listener);
 }
-#xwalk
--keep class org.xwalk.core.** { *; }
--keep class org.crosswalk.engine.** { *; }
 -keep class org.chromium.** { *; }
 -dontwarn android.view.**
 -dontwarn android.media.**
@@ -335,3 +332,10 @@
 -keep class androidx.compose.foundation.lazy.LazyListScopeImpl {
     *** stickyHeader(...);
 }
+
+# Compatibility stubs for UI 1.1.19 (built while Material was present):
+# it imports these RecyclerView interfaces from the host; without Material
+# nothing in the host uses them and R8 strips them. Remove once the
+# supported-UI pin moves past 1.1.19.
+-keep class androidx.recyclerview.widget.RecyclerView implements androidx.core.view.NestedScrollingChild
+-keep class androidx.recyclerview.widget.LinearLayoutManager implements androidx.recyclerview.widget.RecyclerView$SmoothScroller$ScrollVectorProvider

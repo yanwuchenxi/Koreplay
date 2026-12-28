@@ -92,8 +92,44 @@ def canonical_symbol(symbol):
     return symbol[:last_sep + 1] + str(flags & ~0x410)
 
 
+def _class_symbol(symbol):
+    parts = symbol.split("|")
+    if len(parts) != 5 or parts[0] != "C":
+        return None
+    interfaces = {item for item in parts[4].split(",") if item}
+    return parts[1], parts[2], parts[3], interfaces
+
+
+def missing_symbols(required, provided):
+    """Symbols in `required` not satisfied by `provided`.
+
+    A class that gains interfaces stays binary compatible with callers built
+    against the older shape (R8 drops unused interfaces, so adding a library
+    that uses one resurrects it, e.g. RecyclerView/NestedScrollingChild when
+    Material arrived). Losing an interface, changing the superclass, or
+    changing the remaining access flags still breaks the contract.
+    """
+    offered = interface_symbols(provided) if provided else set()
+    offered_classes = {}
+    for symbol in offered:
+        parsed = _class_symbol(symbol)
+        if parsed:
+            offered_classes[parsed[0]] = parsed
+    missing = set()
+    for symbol in interface_symbols(required):
+        if symbol in offered:
+            continue
+        parsed = _class_symbol(symbol)
+        candidate = offered_classes.get(parsed[0]) if parsed else None
+        if candidate and candidate[1] == parsed[1] and candidate[2] == parsed[2] \
+                and parsed[3] <= candidate[3]:
+            continue
+        missing.add(symbol)
+    return missing
+
+
 def require_symbols(required, provided):
-    if required and not interface_symbols(required) <= interface_symbols(provided):
+    if required and missing_symbols(required, provided):
         raise ValueError("Missing required binary interface")
 
 

@@ -304,6 +304,24 @@ def searchContent(ru,key,quick):
     formatJo = json.dumps(result,ensure_ascii=False)
     return formatJo
 
+def action(ru, act, value=None):
+    # 动作条目（vod_tag=action / action 字段）：源的 action(action[, value])
+    # 两种签名都有人在用，按形参个数分发；返回值统一成字符串给宿主解析
+    target = getattr(ru, 'action', None)
+    if not callable(target):
+        return ''
+    try:
+        import inspect
+        params = [p for p in inspect.signature(target).parameters.values()
+                  if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)]
+        two_args = len(params) >= 2
+    except (ValueError, TypeError):
+        two_args = False
+    result = target(act, value) if two_args else target(act)
+    if result is None:
+        return ''
+    return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+
 def localProxy(ru,param):
     result = ru.localProxy(str2json(param))
     return result

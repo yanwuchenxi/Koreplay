@@ -44,6 +44,11 @@ public class MpvPlayer extends AbstractPlayer
     private int mVideoWidth;
     private int mVideoHeight;
     private boolean mLavfOptionsApplied;
+    // 起播/缓冲计时（真机与 EXO 对比用，日志见 MPV 起播/缓冲行）
+    private volatile long mLoadStartElapsedMs;
+    private volatile long mBufferingStartElapsedMs;
+    private volatile int mBufferingCount;
+    private volatile double mCacheDurationSec;
 
     public MpvPlayer(Context context) {
         mAppContext = context.getApplicationContext();
@@ -111,11 +116,19 @@ public class MpvPlayer extends AbstractPlayer
         if (mMpv == null) return;
         // Options must be set before init(); setOptions is also called on reset,
         // where setOptionString on a live core is harmless for these keys.
+        // 优先级：内置默认/设置 < 用户 mpv.conf < 运行时必需项（下）
         applyUserOptions();
+        applyPictureOptions();
+        applyAnime4k();
+        applyUserConf();
+        // 必需项最后下发，mpv.conf 改不动：音频输出/窗口/keep-open（自动连播靠它）/
+        // cache 与起播策略/TLS 系统CA/headers（起播时）/HLS lavf 放行
         mMpv.setOptionString("ao", "audiotrack,opensles");
         mMpv.setOptionString("force-window", "no");
         mMpv.setOptionString("keep-open", "yes");
         mMpv.setOptionString("cache", "yes");
+        mMpv.setOptionString("cache-pause-initial", "no");
+        mMpv.setOptionString("prefetch-playlist", "yes");
         mMpv.setOptionString("ytdl", "no");
         mMpv.setOptionString("config", "no");
         mMpv.setOptionString("load-scripts", "no");
@@ -174,11 +187,118 @@ public class MpvPlayer extends AbstractPlayer
             default: cacheMiB = 64; break;
         }
         mMpv.setOptionString("demuxer-max-bytes", cacheMiB + "MiB");
-        mMpv.setOptionString("demuxer-max-back-bytes", (cacheMiB / 2) + "MiB");
+        // EXO backBuffer=0；mpv 回退缓存占总预算一半会挤压前向预读，压到 1/4（上限 16MiB）
+        mMpv.setOptionString("demuxer-max-back-bytes",
+                Math.min(16, cacheMiB / 4) + "MiB");
+        // 缓冲调优（对照 EXO LoadControl：起播 1s、再缓冲 2-3s、min 15s/max 30s+）：
+        // mpv 默认 cache-secs/readahead 偏小、stream-buffer 128KiB、lavf 探测 5MiB/5s，
+        // 中转/代理 HLS 上表现为起播慢、缓冲一截一截。按缓存档位放大预读秒数，
+        // 探测降到 2MiB/2s（仍够识别 TS/音频轨），读缓冲 512KiB 减少小包往返。
+        int cacheSecs = cacheMiB; // 32/64/128/256 MiB ≈ 同数值秒数预读（字节上限仍兜底）
+        mMpv.setOptionString("cache-secs", String.valueOf(cacheSecs));
+        mMpv.setOptionString("demuxer-readahead-secs", String.valueOf(cacheSecs));
+        mMpv.setOptionString("stream-buffer-size", "512KiB");
+        mMpv.setOptionString("demuxer-lavf-probesize", "2MiB");
+        mMpv.setOptionString("demuxer-lavf-analyzeduration", "2");
+        // 再缓冲等待对齐 EXO bufferMode（0 标准 1 快速起播 2 流畅优先），与 EXO 共用同一设置
+        int bufferMode = prefInt("exo_buffer_mode", 0);
+        String pauseWait = bufferMode == 1 ? "0.5" : bufferMode == 2 ? "3" : "1";
+        mMpv.setOptionString("cache-pause-wait", pauseWait);
         PlaybackEventLog.log("MPV 设置 renderer=" + renderer + " hwdec=" + hwdec
                 + " scale=" + (scale == null ? "default" : scale)
                 + " deband=" + prefBool("mobile_mpv_deband", false)
-                + " interpolation=" + interpolation + " cacheMiB=" + cacheMiB);
+                + " interpolation=" + interpolation + " cacheMiB=" + cacheMiB
+                + " cacheSecs=" + cacheSecs + " pauseWait=" + pauseWait
+                + " bufferMode=" + bufferMode);
+    }
+
+
+    /** 画面调节：mpv brightness/contrast/saturation/hue/gamma（-100..100） */
+    private void applyPictureOptions() {
+        String[][] map = {{"brightness","mobile_mpv_brightness"},{"contrast","mobile_mpv_contrast"},
+                {"saturation","mobile_mpv_saturation"},{"hue","mobile_mpv_hue"},{"gamma","mobile_mpv_gamma"}};
+        for (String[] e : map) {
+            int v = Math.max(-100, Math.min(100, prefInt(e[1], 0)));
+            if (v != 0) mMpv.setOptionString(e[0], String.valueOf(v));
+        }
+    }
+
+    /**
+     * Anime4K 超分（bloc97/Anime4K v4.0.1，MIT，许可在 shader 文件头）。
+     * 快速=S 级链，均衡=M 级链（Mode A Fast 形态）；shader 从 assets 解到 filesDir。
+     * 仅 gpu/gpu-next 渲染器有效；下发失败清链回退普通渲染，日志可见。
+     */
+    private void applyAnime4k() {
+        int level = prefInt("mobile_mpv_anime4k", 0);
+        if (level <= 0) return;
+        String grade = level >= 2 ? "M" : "S";
+        String[] chain = {"Anime4K_Clamp_Highlights.glsl",
+                "Anime4K_Restore_CNN_" + grade + ".glsl",
+                "Anime4K_Upscale_CNN_x2_" + grade + ".glsl",
+                "Anime4K_AutoDownscalePre_x2.glsl",
+                "Anime4K_AutoDownscalePre_x4.glsl",
+                "Anime4K_Upscale_CNN_x2_S.glsl"};
+        try {
+            java.io.File dir = new java.io.File(mAppContext.getFilesDir(), "anime4k");
+            if (!dir.exists()) dir.mkdirs();
+            StringBuilder sb = new StringBuilder();
+            for (String name : chain) {
+                java.io.File out = new java.io.File(dir, name);
+                if (!out.isFile() || out.length() == 0) {
+                    try (java.io.InputStream in = mAppContext.getAssets().open("anime4k/" + name);
+                         java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+                        byte[] buf = new byte[16384]; int n;
+                        while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    }
+                }
+                if (sb.length() > 0) sb.append(':');
+                sb.append(out.getAbsolutePath());
+            }
+            int rc = mMpv.setOptionString("glsl-shaders", sb.toString());
+            PlaybackEventLog.log("MPV Anime4K level=" + level + " grade=" + grade + " rc=" + rc);
+            if (rc < 0) mMpv.setOptionString("glsl-shaders", "");
+        } catch (Throwable error) {
+            PlaybackEventLog.log("MPV Anime4K 下发失败，回退普通渲染: " + error);
+            try { mMpv.setOptionString("glsl-shaders", ""); } catch (Throwable ignored) {}
+        }
+    }
+
+    /**
+     * 用户 mpv.conf（filesDir/mpv.conf，设置页编辑/导入）。
+     * 逐行 key=value 下发，优先级高于内置默认、低于其后必需项；
+     * 危险/必需键跳过并记日志，坏行记行号不中断（设置页保存时已校验并 toast）。
+     */
+    private void applyUserConf() {
+        java.io.File conf = new java.io.File(mAppContext.getFilesDir(), "mpv.conf");
+        if (!conf.isFile() || conf.length() == 0) return;
+        java.util.Set<String> blocked = new java.util.HashSet<>(java.util.Arrays.asList(
+                "ao","force-window","keep-open","cache","cache-pause-initial","config",
+                "load-scripts","ytdl","tls-verify","tls-ca-file","http-header-fields",
+                "user-agent","referrer","demuxer-lavf-o","demuxer-lavf-format","vo","gpu-context"));
+        int applied = 0;
+        try {
+            java.util.List<String> lines = java.nio.file.Files.readAllLines(conf.toPath(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i).trim();
+                if (line.isEmpty() || line.startsWith("#") || line.startsWith("[")) continue;
+                int eq = line.indexOf('=');
+                String key = (eq > 0 ? line.substring(0, eq) : line).trim();
+                String value = eq > 0 ? line.substring(eq + 1).trim() : "yes";
+                if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\""))
+                    value = value.substring(1, value.length() - 1);
+                if (blocked.contains(key)) {
+                    PlaybackEventLog.log("MPV mpv.conf 第" + (i+1) + "行 " + key + " 为必需项，已忽略");
+                    continue;
+                }
+                int rc = mMpv.setOptionString(key, value);
+                if (rc < 0) PlaybackEventLog.log("MPV mpv.conf 第" + (i+1) + "行无效 " + key + " rc=" + rc);
+                else applied++;
+            }
+            PlaybackEventLog.log("MPV mpv.conf 已加载 applied=" + applied);
+        } catch (Throwable error) {
+            PlaybackEventLog.log("MPV mpv.conf 读取失败: " + error);
+        }
     }
 
     /**
@@ -309,6 +429,7 @@ public class MpvPlayer extends AbstractPlayer
         mMpv.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
         mMpv.observeProperty("cache-buffering-state", MPVLib.MpvFormat.MPV_FORMAT_INT64);
         mMpv.observeProperty("cache-speed", MPVLib.MpvFormat.MPV_FORMAT_INT64);
+        mMpv.observeProperty("demuxer-cache-duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE);
         mMpv.observeProperty("seekable", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
         // keep-open=yes 时 mpv 到 EOF 只暂停、不发 end-file，靠 eof-reached 报完成
         mMpv.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
@@ -340,6 +461,9 @@ public class MpvPlayer extends AbstractPlayer
         mPrepared = false;
         mRenderingStarted = false;
         mCompletionFired = false;
+        mLoadStartElapsedMs = android.os.SystemClock.elapsedRealtime();
+        mBufferingCount = 0;
+        mBufferingStartElapsedMs = 0;
         try { applyHeaders(); } catch (Throwable ignored) {}
         mMpv.setPropertyBoolean("pause", false);
         long start = getStartPosition();
@@ -641,7 +765,8 @@ public class MpvPlayer extends AbstractPlayer
                     mPlaying = true;
                     if (mLooping) setLooping(true);
                     if (mSpeed != 1f) setSpeed(mSpeed);
-                    PlaybackEventLog.log("MPV 起播就绪");
+                    PlaybackEventLog.log("MPV 起播就绪 fileLoadedMs="
+                            + (android.os.SystemClock.elapsedRealtime() - mLoadStartElapsedMs));
                     if (mPlayerEventListener != null) mPlayerEventListener.onPrepared();
                 });
                 break;
@@ -649,6 +774,10 @@ public class MpvPlayer extends AbstractPlayer
                 mMain.post(() -> {
                     if (!mRenderingStarted) {
                         mRenderingStarted = true;
+                        PlaybackEventLog.log("MPV 首帧 firstFrameMs="
+                                + (android.os.SystemClock.elapsedRealtime() - mLoadStartElapsedMs)
+                                + " cacheSec=" + String.format(java.util.Locale.US, "%.1f", mCacheDurationSec)
+                                + " speedKBs=" + (mTcpSpeed / 1024));
                         if (mPlayerEventListener != null) {
                             mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
                         }
@@ -724,6 +853,9 @@ public class MpvPlayer extends AbstractPlayer
             case "duration":
                 mDurationMs = (long) (value * 1000);
                 break;
+            case "demuxer-cache-duration":
+                mCacheDurationSec = value;
+                break;
             case "speed":
                 mSpeed = (float) value;
                 break;
@@ -751,6 +883,12 @@ public class MpvPlayer extends AbstractPlayer
             case "paused-for-cache":
                 if (value && !mBuffering) {
                     mBuffering = true;
+                    mBufferingCount++;
+                    mBufferingStartElapsedMs = android.os.SystemClock.elapsedRealtime();
+                    PlaybackEventLog.log("MPV 缓冲开始 #" + mBufferingCount
+                            + " atMs=" + (mBufferingStartElapsedMs - mLoadStartElapsedMs)
+                            + " cacheSec=" + String.format(java.util.Locale.US, "%.1f", mCacheDurationSec)
+                            + " speedKBs=" + (mTcpSpeed / 1024));
                     mMain.post(() -> {
                         if (mPlayerEventListener != null) {
                             mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_START, 0);
@@ -758,6 +896,11 @@ public class MpvPlayer extends AbstractPlayer
                     });
                 } else if (!value && mBuffering) {
                     mBuffering = false;
+                    PlaybackEventLog.log("MPV 缓冲结束 #" + mBufferingCount
+                            + " durMs=" + (android.os.SystemClock.elapsedRealtime()
+                                    - mBufferingStartElapsedMs)
+                            + " cacheSec=" + String.format(java.util.Locale.US, "%.1f", mCacheDurationSec)
+                            + " speedKBs=" + (mTcpSpeed / 1024));
                     mMain.post(() -> {
                         if (mPlayerEventListener != null) {
                             mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_END, 0);

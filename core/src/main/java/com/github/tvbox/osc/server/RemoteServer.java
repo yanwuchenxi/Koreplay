@@ -111,28 +111,119 @@ public class RemoteServer extends NanoHTTPD {
         isStarted = false;
     }
 
+    /**
+     * NanoHTTPD 的 Status 枚举只收了部分状态码，lookup 对枚举外的码返回 null，
+     * 而源 proxy 透传的是上游真实状态码（308/402/414/422/451/502/504 等都很常见），
+     * null 状态的 Response 在 send 时抛 Error 直接崩线程。这里对任意合法码
+     * 生成 IStatus 原样透传，非法码（0、负数、超范围）按上游失败回 502。
+     */
+    static Response.IStatus statusOf(int code) {
+        Response.Status known = Response.Status.lookup(code);
+        if (known != null) return known;
+        if (code < 100 || code > 599) {
+            LOG.e("echo-proxy error: invalid proxy status code " + code + ", fallback 502");
+            return Response.Status.lookup(502) != null
+                    ? Response.Status.lookup(502) : statusOf(502);
+        }
+        final int statusCode = code;
+        final String phrase = reasonPhrase(code);
+        return new Response.IStatus() {
+            @Override public String getDescription() { return statusCode + " " + phrase; }
+            @Override public int getRequestStatus() { return statusCode; }
+        };
+    }
+
+    private static String reasonPhrase(int code) {
+        switch (code) {
+            case 100: return "Continue";
+            case 102: return "Processing";
+            case 103: return "Early Hints";
+            case 203: return "Non-Authoritative Information";
+            case 205: return "Reset Content";
+            case 208: return "Already Reported";
+            case 226: return "IM Used";
+            case 300: return "Multiple Choices";
+            case 305: return "Use Proxy";
+            case 308: return "Permanent Redirect";
+            case 402: return "Payment Required";
+            case 407: return "Proxy Authentication Required";
+            case 414: return "URI Too Long";
+            case 418: return "I'm a Teapot";
+            case 421: return "Misdirected Request";
+            case 422: return "Unprocessable Entity";
+            case 423: return "Locked";
+            case 424: return "Failed Dependency";
+            case 425: return "Too Early";
+            case 426: return "Upgrade Required";
+            case 428: return "Precondition Required";
+            case 431: return "Request Header Fields Too Large";
+            case 451: return "Unavailable For Legal Reasons";
+            case 502: return "Bad Gateway";
+            case 504: return "Gateway Timeout";
+            case 506: return "Variant Also Negotiates";
+            case 507: return "Insufficient Storage";
+            case 508: return "Loop Detected";
+            case 510: return "Not Extended";
+            case 511: return "Network Authentication Required";
+            default: return "Status " + code;
+        }
+    }
+
+    /** 任何路径返回的 Response 都不允许 status/data/mime 为 null，否则 send 时崩。 */
+    static Response ensureValid(Response response) {
+        if (response == null) {
+            LOG.e("echo-server error: null response, fallback 500");
+            return NanoHTTPD.newFixedLengthResponse(Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "500");
+        }
+        if (response.getStatus() == null) {
+            LOG.e("echo-server error: response status is null, fallback 200");
+            response.setStatus(Response.Status.OK);
+        }
+        if (response.getData() == null) {
+            response.setData(new ByteArrayInputStream(new byte[0]));
+        }
+        if (response.getMimeType() == null) {
+            response.setMimeType("application/octet-stream");
+        }
+        return response;
+    }
+
     private Response getProxy(Object[] rs){
         try {
             if (rs == null || rs.length < 3) {
                 LOG.e("echo-proxy error: empty proxy result");
                 return NanoHTTPD.newFixedLengthResponse(Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "500");
             }
-            if (rs[0] instanceof NanoHTTPD.Response) return (NanoHTTPD.Response) rs[0];
-            int code = (int) rs[0];
-            String mime = (String) rs[1];
-            InputStream stream = rs[2] != null ? (InputStream) rs[2] : null;
-            Response response = NanoHTTPD.newChunkedResponse(
-                    Response.Status.lookup(code),
-                    mime,
-                    stream
-            );
+            if (rs[0] instanceof NanoHTTPD.Response) return ensureValid((NanoHTTPD.Response) rs[0]);
+            int code;
+            if (rs[0] instanceof Number) {
+                code = ((Number) rs[0]).intValue();
+            } else if (rs[0] instanceof String) {
+                code = Integer.parseInt(((String) rs[0]).trim());
+            } else {
+                LOG.e("echo-proxy error: non-numeric proxy status " + rs[0]);
+                return NanoHTTPD.newFixedLengthResponse(statusOf(502), NanoHTTPD.MIME_PLAINTEXT, "502");
+            }
+            String mime = rs[1] instanceof String && !((String) rs[1]).isEmpty()
+                    ? (String) rs[1] : "application/octet-stream";
+            InputStream stream;
+            if (rs[2] instanceof InputStream) {
+                stream = (InputStream) rs[2];
+            } else if (rs[2] instanceof byte[]) {
+                stream = new ByteArrayInputStream((byte[]) rs[2]);
+            } else if (rs[2] instanceof String) {
+                stream = new ByteArrayInputStream(((String) rs[2]).getBytes("UTF-8"));
+            } else {
+                stream = new ByteArrayInputStream(new byte[0]);
+            }
+            Response response = NanoHTTPD.newChunkedResponse(statusOf(code), mime, stream);
             // 添加头部信息
             if (rs.length >= 4 && rs[3] instanceof Map) {
                 @SuppressWarnings("unchecked")
                 Map<String, String> mapHeader = (Map<String, String>) rs[3];
-                if(!mapHeader.isEmpty()){
-                    for (String key : mapHeader.keySet()) {
-                        response.addHeader(key, mapHeader.get(key));
+                for (Map.Entry<String, String> entry : mapHeader.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        response.addHeader(entry.getKey(), entry.getValue());
                     }
                 }
             }
@@ -145,6 +236,17 @@ public class RemoteServer extends NanoHTTPD {
 
     @Override
     public Response serve(IHTTPSession session) {
+        // 全路径兜底：任何分支抛异常或返回 null/空状态 Response，
+        // 都在这里收敛成合法响应，绝不让 send 阶段抛 Error 崩线程。
+        try {
+            return ensureValid(serveInternal(session));
+        } catch (Throwable th) {
+            LOG.e("echo-server error: " + session.getUri() + " " + th);
+            return NanoHTTPD.newFixedLengthResponse(Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "500");
+        }
+    }
+
+    private Response serveInternal(IHTTPSession session) {
         EventBus.getDefault().post(new ServerEvent(ServerEvent.SERVER_CONNECTION));
         if (!session.getUri().isEmpty()) {
             String fileName = session.getUri();
@@ -539,11 +641,13 @@ public class RemoteServer extends NanoHTTPD {
     }
 
     public static Response createPlainTextResponse(Response.IStatus status, String text) {
-        return newFixedLengthResponse(status, NanoHTTPD.MIME_PLAINTEXT, text);
+        return newFixedLengthResponse(status == null ? Response.Status.OK : status,
+                NanoHTTPD.MIME_PLAINTEXT, text == null ? "" : text);
     }
 
     public static Response createJSONResponse(Response.IStatus status, String text) {
-        return newFixedLengthResponse(status, "application/json", text);
+        return newFixedLengthResponse(status == null ? Response.Status.OK : status,
+                "application/json", text == null ? "" : text);
     }
 
     @SuppressLint("DefaultLocale")

@@ -54,7 +54,30 @@ object PluginCompatibility {
 
     private fun checkSymbols(required: String?, provided: String, message: String) {
         if (required.isNullOrEmpty()) return
-        require(symbols(provided).containsAll(symbols(required))) { message }
+        val offered = symbols(provided)
+        // A class that gains interfaces stays binary compatible with callers
+        // built against the older shape: R8 drops unused interfaces, so a new
+        // library using one resurrects it (RecyclerView/NestedScrollingChild
+        // when Material arrived). Losing an interface, changing the
+        // superclass, or changing the remaining access flags still breaks.
+        val offeredClasses = offered.mapNotNull { parseClassSymbol(it) }.associateBy { it.name }
+        val satisfied = symbols(required).all { symbol ->
+            if (symbol in offered) return@all true
+            val needed = parseClassSymbol(symbol) ?: return@all false
+            val candidate = offeredClasses[needed.name] ?: return@all false
+            candidate.flags == needed.flags && candidate.superclass == needed.superclass &&
+                candidate.interfaces.containsAll(needed.interfaces)
+        }
+        require(satisfied) { message }
+    }
+
+    private class ClassSymbol(val name: String, val flags: String, val superclass: String, val interfaces: Set<String>)
+
+    private fun parseClassSymbol(symbol: String): ClassSymbol? {
+        val parts = symbol.split('|')
+        if (parts.size != 5 || parts[0] != "C") return null
+        return ClassSymbol(parts[1], parts[2], parts[3],
+            parts[4].split(',').filter { it.isNotEmpty() }.toSet())
     }
 
     // Startup checks every installed plugin against the host and each other, so the same ~30k-symbol
@@ -81,6 +104,14 @@ object PluginCompatibility {
     }
 
     private fun canonicalSymbol(symbol: String): String {
+        // R8 flips abstract/final between builds depending on which callers
+        // survive; neither flag affects binary linkage for existing callers.
+        if (symbol.startsWith("C|")) {
+            val parts = symbol.split('|')
+            if (parts.size < 4) return symbol
+            val flags = parts[2].toIntOrNull() ?: return symbol
+            return (parts.take(2) + (flags and 0x410.inv()).toString() + parts.drop(3)).joinToString("|")
+        }
         if (!symbol.startsWith("M|")) return symbol
         val separator = symbol.lastIndexOf('|')
         if (separator <= 1) return symbol

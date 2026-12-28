@@ -22,6 +22,8 @@ import com.github.tvbox.osc.mobile.ui.theme.themedShape
 import com.github.tvbox.osc.mobile.ui.component.posterTitleNoBreak
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,13 +72,25 @@ fun VodImage(
 ) {
     val scheme = MaterialTheme.colorScheme
     val placeholder: @Composable () -> Unit = {
+        // 工具/action 与文件夹给专属图标样式，不再和普通无封面影片一个样
+        val special = !item.action.isNullOrBlank() || item.isCategoryEntry
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(
-                Icons.Rounded.Movie,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.size(32.dp),
-            )
+            Box(
+                Modifier.size(56.dp).clip(CircleShape)
+                    .background(if (special) scheme.primary.copy(alpha = 0.14f) else Color.Transparent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    when {
+                        !item.action.isNullOrBlank() -> Icons.Rounded.Build
+                        item.isCategoryEntry -> Icons.Rounded.Folder
+                        else -> Icons.Rounded.Movie
+                    },
+                    contentDescription = null,
+                    tint = if (special) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(32.dp),
+                )
+            }
         }
     }
 

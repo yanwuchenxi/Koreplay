@@ -2,6 +2,8 @@ package com.github.tvbox.osc.mobile.ui.settings
 
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -187,6 +189,41 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     val mpvTlsSkipVerify = remember(resetKey) {
         Pref(PlaybackPrefs.mpvTlsSkipVerify) { PlaybackPrefs.mpvTlsSkipVerify = it }
     }
+    val mpvAnime4k = remember(resetKey) { Pref(PlaybackPrefs.mpvAnime4k) { PlaybackPrefs.mpvAnime4k = it } }
+    val mpvBrightness = remember(resetKey) { Pref(PlaybackPrefs.mpvBrightness) { PlaybackPrefs.mpvBrightness = it } }
+    val mpvContrast = remember(resetKey) { Pref(PlaybackPrefs.mpvContrast) { PlaybackPrefs.mpvContrast = it } }
+    val mpvSaturation = remember(resetKey) { Pref(PlaybackPrefs.mpvSaturation) { PlaybackPrefs.mpvSaturation = it } }
+    val mpvHue = remember(resetKey) { Pref(PlaybackPrefs.mpvHue) { PlaybackPrefs.mpvHue = it } }
+    val mpvGamma = remember(resetKey) { Pref(PlaybackPrefs.mpvGamma) { PlaybackPrefs.mpvGamma = it } }
+    var showMpvConf by remember { mutableStateOf(false) }
+    var mpvConfText by remember { mutableStateOf("") }
+    val mpvConfFile = remember { java.io.File(context.filesDir, "mpv.conf") }
+    fun validateMpvConf(text: String): String? {
+        text.lines().forEachIndexed { i, raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("[")) return@forEachIndexed
+            val key = line.substringBefore('=').trim()
+            if (!key.matches(Regex("[A-Za-z0-9_.-]+"))) return "第 ${i + 1} 行格式不对：$raw"
+        }
+        return null
+    }
+    val importMpvConf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
+            }.getOrNull()
+            if (text == null) {
+                Toast.makeText(context, "读取 mpv.conf 失败", Toast.LENGTH_LONG).show()
+            } else {
+                val err = validateMpvConf(text)
+                if (err != null) Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                else {
+                    mpvConfFile.writeText(text)
+                    Toast.makeText(context, "mpv.conf 已导入，下次起播生效", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     val ijkCodecs = remember {
         runCatching { com.github.tvbox.osc.api.ApiConfig.get().ijkCodes?.map { it.name } }
@@ -325,7 +362,42 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                     checked = mpvTlsSkipVerify.value,
                     onCheckedChange = mpvTlsSkipVerify::set,
                 )
-                SettingsBlock(title = "缓存大小", hint = "前向缓存上限，回退缓存为其一半；大缓存弱网更稳、占内存更多", divider = false) {
+                SettingsBlock(title = "Anime4K 超分", hint = "低清/动漫源实时超分（bloc97/Anime4K，MIT）；快速省电、均衡画质更好，都吃 GPU，掉帧发热就关") {
+                    SettingsChoices(
+                        listOf(0 to "关", 1 to "快速", 2 to "均衡"),
+                        mpvAnime4k.value,
+                        { mpvAnime4k.set(it) },
+                    )
+                }
+                SettingsBlock(title = "画面调节", hint = "0 为原样；下次起播生效") {
+                    Column {
+                        SettingsSlider("亮度", "${mpvBrightness.value}", mpvBrightness.value.toFloat(), { mpvBrightness.set(it.toInt()) }, range = -100f..100f)
+                        SettingsSlider("对比度", "${mpvContrast.value}", mpvContrast.value.toFloat(), { mpvContrast.set(it.toInt()) }, range = -100f..100f)
+                        SettingsSlider("饱和度", "${mpvSaturation.value}", mpvSaturation.value.toFloat(), { mpvSaturation.set(it.toInt()) }, range = -100f..100f)
+                        SettingsSlider("色调", "${mpvHue.value}", mpvHue.value.toFloat(), { mpvHue.set(it.toInt()) }, range = -100f..100f)
+                        SettingsSlider("伽马", "${mpvGamma.value}", mpvGamma.value.toFloat(), { mpvGamma.set(it.toInt()) }, range = -100f..100f)
+                        TextButton(onClick = {
+                            PlaybackPrefs.resetMpvPicture()
+                            listOf(mpvBrightness, mpvContrast, mpvSaturation, mpvHue, mpvGamma).forEach { it.set(0) }
+                        }) { Text("重置画面调节") }
+                    }
+                }
+                SettingsBlock(title = "mpv.conf 自定义", hint = "覆盖内置默认（必需项如 headers/TLS/HLS 放行不可覆盖）；下次起播生效") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton(onClick = {
+                            mpvConfText = if (mpvConfFile.isFile) mpvConfFile.readText() else "# 例：\n# deband=yes\n# scale=lanczos\n"
+                            showMpvConf = true
+                        }) { Text("编辑") }
+                        TextButton(onClick = { importMpvConf.launch(arrayOf("*/*")) }) { Text("导入文件") }
+                        if (mpvConfFile.isFile) {
+                            TextButton(onClick = {
+                                mpvConfFile.delete()
+                                Toast.makeText(context, "mpv.conf 已删除", Toast.LENGTH_SHORT).show()
+                            }) { Text("删除") }
+                        }
+                    }
+                }
+                SettingsBlock(title = "缓存大小", hint = "前向缓存上限；大缓存弱网更稳、占内存更多", divider = false) {
                     SettingsChoices(
                         listOf(0 to "32 MiB", 1 to "64 MiB", 2 to "128 MiB", 3 to "256 MiB"),
                         mpvCache.value,
@@ -601,6 +673,35 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 divider = false,
             )
         }
+    }
+
+    if (showMpvConf) {
+        AlertDialog(
+            onDismissRequest = { showMpvConf = false },
+            title = { Text("编辑 mpv.conf") },
+            text = {
+                SettingsTextField(
+                    value = mpvConfText,
+                    onValueChange = { mpvConfText = it },
+                    placeholder = "key=value，一行一项",
+                    singleLine = false,
+                    modifier = Modifier.height(260.dp),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val err = validateMpvConf(mpvConfText)
+                    if (err != null) {
+                        Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                    } else {
+                        mpvConfFile.writeText(mpvConfText)
+                        showMpvConf = false
+                        Toast.makeText(context, "mpv.conf 已保存，下次起播生效", Toast.LENGTH_LONG).show()
+                    }
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showMpvConf = false }) { Text("取消") } },
+        )
     }
 
     if (showReset) {

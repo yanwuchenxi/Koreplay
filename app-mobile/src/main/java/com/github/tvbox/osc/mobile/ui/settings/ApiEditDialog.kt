@@ -102,7 +102,7 @@ fun ApiEditDialog(
                     if (text.isNullOrBlank()) {
                         Toast.makeText(context, "剪贴板为空", Toast.LENGTH_SHORT).show()
                     } else {
-                        url = text.trim()
+                        url = com.github.tvbox.osc.mobile.ui.local.LocalConfig.editableUrl(text.trim())
                         urlError = null
                     }
                 },

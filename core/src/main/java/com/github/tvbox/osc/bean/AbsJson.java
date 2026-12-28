@@ -127,6 +127,9 @@ public class AbsJson implements Serializable {
         public String year;
         public String vodYear;
         public String action;
+        /** 动作条目别名：不少 py 源写 vod_action / tag 而非 action / vod_tag，丢了点击就静默走详情 */
+        public String vod_action;
+        public String tag;
         /** 结构化图文详情（blocks 数组），对象或 JSON 字符串两种写法都有源在用 */
         /** 列表项自带的展示风格（对象或字符串） */
         public Object style;
@@ -141,13 +144,14 @@ public class AbsJson implements Serializable {
 
         public Movie.Video toXmlVideo() {
             Movie.Video video = new Movie.Video();
-            video.tag = vod_tag;
+            video.tag = firstNonBlank(vod_tag, tag);
             if (cate != null && cate.isJsonObject() && vod_id != null && !vod_id.trim().isEmpty()
-                    && firstNonBlank(vod_tag, action, vod_play_url).isEmpty()) {
+                    && firstNonBlank(vod_tag, tag, action, vod_action, vod_play_url).isEmpty()) {
                 video.tag = "folder";
             }
             video.yearText = nonNumericYearText();
-            video.action = action;
+            String act = firstNonBlank(action, vod_action);
+            video.action = act.isEmpty() ? null : act;
             video.last = vod_time;
             video.id = vod_id;
             try {

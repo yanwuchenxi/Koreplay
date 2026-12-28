@@ -9,6 +9,7 @@ import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
+import com.github.tvbox.osc.util.LOG
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -37,6 +38,7 @@ object MobileActionHandler {
         val sourceKey: String,
         val sourceBean: SourceBean,
         val onRefresh: () -> Unit,
+        val onReloadConfig: () -> Unit,
         val onOpenWebview: (String, String?) -> Unit,
         val onNavigateDetail: (String, String?) -> Unit,
         val onNavigateSearch: (String, String?) -> Unit,
@@ -62,17 +64,38 @@ object MobileActionHandler {
         onOpenWebview: (String, String?) -> Unit,
         onNavigateDetail: (String, String?) -> Unit,
         onNavigateSearch: (String, String?) -> Unit,
+    ) = handle(item, source, onRefresh, onRefresh, onOpenWebview, onNavigateDetail, onNavigateSearch)
+
+    /**
+     * [onReloadConfig] 与 [onRefresh] 分开：前者重读接口配置、重建站点列表
+     * （扫描生成配置类动作改了配置本身，只刷当前分类列表站点胶囊不会变），
+     * 后者只刷当前列表。旧调用方走上面的重载，两者同义。
+     */
+    fun handle(
+        item: VodItem,
+        source: SourceBean,
+        onRefresh: () -> Unit,
+        onReloadConfig: () -> Unit,
+        onOpenWebview: (String, String?) -> Unit,
+        onNavigateDetail: (String, String?) -> Unit,
+        onNavigateSearch: (String, String?) -> Unit,
     ) {
         context = ActionContext(
             sourceKey = source.key,
             sourceBean = source,
             onRefresh = onRefresh,
+            onReloadConfig = onReloadConfig,
             onOpenWebview = onOpenWebview,
             onNavigateDetail = onNavigateDetail,
             onNavigateSearch = onNavigateSearch,
         )
         val action = item.action?.takeIf { it.isNotBlank() } ?: item.id
-        if (action.isBlank()) return
+        LOG.trace("action", source.key, source.name, "点击动作条目",
+            "id=${item.id} name=${item.name} tag=${item.tag} action=${item.action} dispatch=$action type=${source.type} api=${source.api}")
+        if (action.isBlank()) {
+            toast("动作条目缺少 action/id，无法执行")
+            return
+        }
         val config = parseObject(action)
         if (config != null) {
             present(config)
@@ -204,14 +227,30 @@ object MobileActionHandler {
     }
 
     private suspend fun handleResult(result: String) {
-        if (result.isBlank()) return
+        LOG.trace("action", context?.sourceKey, context?.sourceBean?.name, "动作返回",
+            "len=${result.length} body=${result.take(500)}")
+        if (result.isBlank()) {
+            // 静默空返回是「点击没反应」的主因之一：旧 Python 插件无 action 桥、
+            // 或源未实现 action 都会落到这里，必须让用户看见而不是吞掉
+            val hint = if (context?.sourceBean?.type == 3)
+                "动作无返回：源未实现 action，或 Python 插件未更新到最新版"
+            else "动作无返回"
+            toast(hint)
+            return
+        }
         val json = parseObject(result)
         if (json == null) {
             toast(result)
             return
         }
-        val toastText = json.str("toast")
+        val toastText = json.str("toast").ifEmpty { json.str("msg") }.ifEmpty { json.str("message") }
         if (toastText.isNotEmpty()) toast(toastText)
+        // code 语义：0/缺省=成功，非 0=失败（只提示，不刷新）。
+        // 扫描生成配置类源只回 {code:0,msg:"…已自动切换到本地源"}，没有 actionId，
+        // 旧逻辑 toast 完就返回，站点列表/接口配置从不重载，看着像没反应。
+        val code = json.str("code").toIntOrNull() ?: 0
+        val explicitReload = json.bool("refresh") || json.bool("reload") || json.bool("reloadConfig")
+        val configChanged = code == 0 && (explicitReload || CONFIG_CHANGED_HINTS.any { toastText.contains(it) })
 
         val actionData = json.get("action")
         val actionMap = when {
@@ -219,7 +258,14 @@ object MobileActionHandler {
             actionData != null && actionData.isJsonPrimitive -> parseObject(actionData.asString)
             json.has("type") || json.has("actionId") -> json
             else -> null
-        } ?: return
+        } ?: run {
+            when {
+                configChanged -> reloadConfig()
+                code == 0 && toastText.isNotEmpty() -> context?.onRefresh?.invoke()
+                toastText.isEmpty() -> toast("动作已执行，无提示返回")
+            }
+            return
+        }
 
         when (val actionId = actionMap.str("actionId")) {
             "__keep__" -> {
@@ -241,9 +287,12 @@ object MobileActionHandler {
                 val keyword = actionMap.str("tid")
                 if (keyword.isNotEmpty()) context?.onNavigateSearch(keyword, actionMap.str("skey"))
             }
-            "__refresh__" -> context?.onRefresh?.invoke()
+            "__refresh__" -> if (configChanged) reloadConfig() else context?.onRefresh?.invoke()
+            "__reload__", "__refresh_config__" -> reloadConfig()
             "__copy__" -> copy(actionMap.str("text"))
             else -> if (actionMap.has("type")) present(actionMap)
+                else if (actionId.isNotEmpty()) toast("未知动作: $actionId")
+                else if (toastText.isEmpty()) toast("动作已执行，无提示返回")
         }
     }
 
@@ -266,7 +315,7 @@ object MobileActionHandler {
                     else -> body.toString()
                 }
             }
-            source.type == 3 -> ApiConfig.get().getCSP(source)?.action(action).orEmpty()
+            source.type == 3 -> ApiConfig.get().getCSP(source)?.action(action, value).orEmpty()
             else -> httpAction(source, action, value)
         }
     }
@@ -307,10 +356,22 @@ object MobileActionHandler {
         JsonParser.parseString(text).takeIf { it.isJsonObject }?.asJsonObject
     }.getOrNull()
 
+    private fun reloadConfig() {
+        LOG.trace("action", context?.sourceKey, context?.sourceBean?.name, "重载接口配置", "站点列表刷新")
+        context?.onReloadConfig?.invoke()
+    }
+
     private fun toast(text: String) {
         if (text.isBlank()) return
-        Toast.makeText(App.getInstance(), text, Toast.LENGTH_SHORT).show()
+        // 扫描结果这类长 msg 用 SHORT 一闪而过、还截断，用户等于没看见
+        val duration = if (text.length > 20) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+        Toast.makeText(App.getInstance(), text, duration).show()
     }
+
+    /** msg 里出现这些词，说明源改了配置/站点本身，宿主必须重读接口配置而不是只刷列表 */
+    private val CONFIG_CHANGED_HINTS = listOf(
+        "生成配置", "切换到本地源", "站点列表", "接口配置", "重新加载配置", "配置已更新",
+    )
 
     private fun JsonObject.str(key: String): String =
         get(key)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()

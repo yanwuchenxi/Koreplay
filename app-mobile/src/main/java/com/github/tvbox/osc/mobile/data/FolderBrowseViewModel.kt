@@ -26,6 +26,8 @@ data class FolderLevel(
 
 data class FolderBrowseState(
     val title: String = "",
+    /** 文件夹栈路径 key（站源+分类逐层），界面按层保存/恢复滚动位置 */
+    val pathKey: String = "",
     val items: List<VodItem> = emptyList(),
     val page: Int = 1,
     val pageCount: Int = 1,
@@ -58,7 +60,7 @@ class FolderBrowseViewModel : ViewModel() {
         if (level.sourceKey.isEmpty() || level.categoryId.isEmpty()) return
         levels.clear()
         levels.addLast(Level(level, emptyList(), 1, 1))
-        _state.value = FolderBrowseState(title = level.title, loading = true)
+        _state.value = FolderBrowseState(title = level.title, pathKey = pathKeyOf(), loading = true)
         viewModelScope.launch { loadPage(1, refresh = true) }
     }
 
@@ -76,6 +78,7 @@ class FolderBrowseViewModel : ViewModel() {
         _state.update {
             it.copy(
                 title = level.title,
+                pathKey = pathKeyOf(),
                 items = emptyList(),
                 page = 1,
                 pageCount = 1,
@@ -99,6 +102,7 @@ class FolderBrowseViewModel : ViewModel() {
         _state.update {
             it.copy(
                 title = previous.level.title,
+                pathKey = pathKeyOf(),
                 items = previous.items,
                 page = previous.page,
                 pageCount = previous.pageCount,
@@ -109,6 +113,9 @@ class FolderBrowseViewModel : ViewModel() {
         }
         return true
     }
+
+    private fun pathKeyOf(): String =
+        levels.joinToString("/") { it.level.sourceKey + "\u0000" + it.level.categoryId }
 
     fun close() {
         ++requestId

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun AdblockScreen(onBack: () -> Unit) {
     var enabled by remember { mutableStateOf(AdblockStore.enabled) }
+    var deepClean by remember { mutableStateOf(AdblockStore.deepClean) }
     var rules by remember { mutableStateOf(AdblockStore.userRules) }
     var refresh by remember { mutableStateOf(0) }
 
@@ -41,8 +42,8 @@ fun AdblockScreen(onBack: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            "播放 m3u8 时自动清洗广告分片：少数派域名、CUE 广告标记、切片时长指纹多重识别，" +
-                "删超一半自动放弃清洗用原地址。直播与 mp4 直链不处理。",
+            "播放 m3u8 时自动清洗广告分片：少数派域名、CUE 广告标记、切片时长指纹、" +
+                "异源短组多重识别；总删段超全片 30% 自动放弃清洗用原地址。直播与 mp4 直链不处理。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(16.dp))
@@ -51,6 +52,20 @@ fun AdblockScreen(onBack: () -> Unit) {
             Switch(checked = enabled, onCheckedChange = {
                 enabled = it
                 AdblockStore.enabled = it
+            })
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("深度清洗（PTS 探针）", fontSize = 16.sp)
+                Text(
+                    "探测分片码率与时间戳抓同源拼接的中插广告；起播可能多等数秒并产生探测流量，默认关。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+                )
+            }
+            Switch(checked = deepClean, onCheckedChange = {
+                deepClean = it
+                AdblockStore.deepClean = it
             })
         }
         Spacer(Modifier.height(16.dp))

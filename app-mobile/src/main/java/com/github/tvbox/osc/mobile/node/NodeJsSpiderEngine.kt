@@ -809,7 +809,7 @@ object NodeJsSpiderEngine : NodePlugin {
                 val body = readUtf8Body(session)
                 val parsed = JsonParser.parseString(body.ifBlank { "{}" })
                 if (parsed.isJsonObject) handler(parsed.asJsonObject) else JsonObject()
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 Log.w(TAG, "message failed", error)
                 JsonObject().apply { addProperty("success", false) }
             }

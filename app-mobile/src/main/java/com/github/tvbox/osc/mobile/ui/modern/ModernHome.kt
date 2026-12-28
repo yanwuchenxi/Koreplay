@@ -125,6 +125,7 @@ fun ModernHomeScreen(
                 onLoadMore = onLoadMore,
                 onRefresh = onRefresh,
                 onOpenCategories = { showCategories = true },
+                onOpenSites = { showSites = true },
                 onFolderBack = onFolderBack,
                 onOpenDetail = onOpenDetail,
                 onItemLongPress = { item ->
@@ -150,5 +151,34 @@ fun ModernHomeScreen(
                 height = HeaderHeight,
             )
         }
+    }
+
+    // 站源/分类弹窗：此前 showSites/showCategories 只置位没渲染，点站名没反应，
+    // 切到无分类的空站源（如电视直播）后切不回点播站源
+    if (showSites) {
+        ModernSiteSheet(
+            sites = state.sites,
+            activeKey = state.sourceKey,
+            canManage = state.canManageSites,
+            onPick = { key ->
+                showSites = false
+                onSwitchSite(key)
+            },
+            onReorder = onReorderSites,
+            onPin = onPinSite,
+            onDelete = { key -> onDeleteSite(key) { showSites = false } },
+            onDismiss = { showSites = false },
+        )
+    }
+    if (showCategories) {
+        ModernCategorySheet(
+            classes = state.classes,
+            selectedTypeId = state.selectedTypeId,
+            onPick = { typeId ->
+                showCategories = false
+                if (typeId != state.selectedTypeId) onSelectCategory(typeId)
+            },
+            onDismiss = { showCategories = false },
+        )
     }
 }

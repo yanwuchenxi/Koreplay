@@ -207,12 +207,12 @@ fun ModernCell(
 
 /** 海报图：加载中淡填充、失败/无图给影片图标，不转圈（滚动列表里更安静） */
 @Composable
-fun ModernPoster(pic: String?, contentDescription: String?, modifier: Modifier = Modifier, iconSize: Dp = 28.dp) {
+fun ModernPoster(pic: String?, contentDescription: String?, modifier: Modifier = Modifier, iconSize: Dp = 28.dp, placeholderIcon: androidx.compose.ui.graphics.vector.ImageVector? = null) {
     val palette = modernPalette()
     Box(modifier.background(palette.fill)) {
         val placeholder: @Composable () -> Unit = {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(ModernIcons.Tv, contentDescription = null, tint = palette.tertiary, modifier = Modifier.size(iconSize))
+                Icon(placeholderIcon ?: ModernIcons.Tv, contentDescription = null, tint = if (placeholderIcon != null) palette.accent else palette.tertiary, modifier = Modifier.size(iconSize))
             }
         }
         if (pic.isNullOrBlank()) {

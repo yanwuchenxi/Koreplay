@@ -212,7 +212,7 @@ def check_installed_ui(verifier, ui, host, *, pinned=False):
             ("UI resources", contract.get("resources"), system.get("resources")),
         ):
             if needed:
-                missing = verifier.interface_symbols(needed) - (verifier.interface_symbols(offered) if offered else set())
+                missing = verifier.missing_symbols(needed, offered)
                 if missing:
                     details.append(f"{label}: {len(missing)} missing; " + ", ".join(sorted(missing)[:3]))
         raise ValueError(f"Host upgrade breaks released UI {ui['pluginVersion']} ({abi}): {error}. "
@@ -291,6 +291,21 @@ def current_component_inputs(root, versions):
     return load_tool("component-inputs").fingerprint_components(root, component_ids(versions))
 
 
+def host_coupled(predicted, current):
+    """Whether a predicted plugin change also changes host content.
+
+    UI and extension plugins (ext/<id>) are compiled inside app-mobile, so
+    their classes share the host dex and the plugin exports table: changing
+    one moves the host fingerprint even when no host source changed. The
+    adblock-only round that shipped host 1.1.22 proved this the expensive
+    way -- preplan predicted only adblock, the post-build plan found the
+    host changed, and the miss forced a second full build. Built-in
+    plugins in their own modules (mpv, python, ...) do not couple.
+    """
+    coupled = {"ui"} | set(current.get("extensions", {}))
+    return any(key.split("/")[0] in coupled for key in predicted)
+
+
 def preplan(args):
     """Predict changed components from build-input fingerprints, before building.
 
@@ -328,9 +343,10 @@ def preplan(args):
                     component_versions(versions, identity)[abi] = \
                         bump(component_versions(current, identity)[abi])
                     predicted.append(key)
-        # UI code feeds the host fingerprint through plugin exports/imports,
-        # so a UI change practically always changes host content too.
-        if not host_predicted and any(key.startswith("ui/") for key in predicted):
+        # UI and extension code lives in app-mobile and feeds the host
+        # fingerprint, so such a change practically always changes host
+        # content too; predict the host bump instead of rebuilding.
+        if not host_predicted and host_coupled(predicted, current):
             host_predicted = True
             versions["hostVersion"] = bump(current["hostVersion"])
     data = {"versions": versions, "predictedHost": host_predicted,

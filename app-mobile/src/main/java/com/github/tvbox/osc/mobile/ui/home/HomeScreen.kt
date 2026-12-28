@@ -37,7 +37,6 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
 import dev.chrisbanes.haze.hazeSource
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -185,7 +184,9 @@ fun HomeScreen(
                 onRefresh = { if (!booting) onRefresh() },
                 onOpenItem = { item ->
                     if (!booting && !com.github.tvbox.osc.mobile.ui.home.rfw.RfwSkeleton.isPlaceholder(item)) {
-                        if (item.isCategoryEntry) onOpenFolder(item) else onOpenDetail(item)
+                        // 统一走 openVodItem 分发：action 优先于 folder/cover，
+                        // DIY 这里先判文件夹会把带 action 的工具条目吞掉
+                        onOpenDetail(item)
                     }
                 },
                 onLongPressItem = { item -> if (!booting && !com.github.tvbox.osc.mobile.ui.home.rfw.RfwSkeleton.isPlaceholder(item)) onItemLongPress(item) },
@@ -496,9 +497,12 @@ internal fun HomeItemList(
     // 比例始终按源声明的走（手动切只换排版），条目自己带 style 时按条目
     val posterRatio = state.sourceStyle?.ratio?.takeIf { it > 0f } ?: POSTER_RATIO
     val oval = state.sourceStyle?.type.equals("oval", true)
-    key(state.selectedTypeId, effectiveStyle, posterRatio, oval) {
+    // 滚动位置按「站源+根分类+文件夹栈+筛选+样式」保存恢复：
+    // 文件夹下钻进加载态会卸载列表，返回时靠这份记录回到原位而不是顶部
+    val scrollKey = HomeScrollStore.keyOf(state) + "|" + effectiveStyle + "|" + posterRatio + "|" + oval
+    key(scrollKey) {
         // 所有样式都走网格（列表样式在宽屏上并排多列），滚动位置统一读网格
-        val gridState = rememberLazyGridState()
+        val gridState = rememberHomeGridState(scrollKey, state.items.size)
         com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(gridState)
         LaunchedEffect(gridState) {
             var last = -1

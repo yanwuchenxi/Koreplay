@@ -193,6 +193,18 @@ class ProtectionTests(unittest.TestCase):
         catalog["pluginSystem"]["exports"] = self.symbols("M|Host->request()V|1", "M|Host->newSetting()V|1")
         verification.check_plugin_compatibility(plugin, catalog)
 
+    def test_class_gaining_interface_is_compatible(self):
+        # R8 drops unused interfaces; a new library using one resurrects it.
+        required = self.symbols("C|Landroidx/recyclerview/widget/RecyclerView;|1|Landroid/view/ViewGroup;|")
+        provided = self.symbols(
+            "C|Landroidx/recyclerview/widget/RecyclerView;|1|Landroid/view/ViewGroup;|Landroidx/core/view/NestedScrollingChild;")
+        verification.require_symbols(required, provided)
+        with self.assertRaises(ValueError):
+            verification.require_symbols(provided, required)
+        with self.assertRaises(ValueError):
+            verification.require_symbols(required, self.symbols(
+                "C|Landroidx/recyclerview/widget/RecyclerView;|1|Landroid/view/View;|"))
+
     def test_removed_host_interface_is_rejected(self):
         plugin, catalog = self.independent_pair()
         catalog["pluginSystem"]["exports"] = self.symbols("M|Host->different()V|1")

@@ -91,6 +91,14 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
      */
     private val _pluginManagerVisible = MutableStateFlow(false)
     internal val pluginManagerVisible = _pluginManagerVisible.asStateFlow()
+    /**
+     * Compatibility stub for UI 1.1.19, which still reads this counter for
+     * the removed VPM entry. It never increments; the old UI's entry is a
+     * no-op until the UI plugin updates. Remove once the supported-UI pin
+     * moves past 1.1.19.
+     */
+    private val _vpmOpenRequests = MutableStateFlow(0)
+    internal val vpmOpenRequests = _vpmOpenRequests.asStateFlow()
     internal val pluginManagerState get() = pluginManager.state
     internal val pluginMarketState get() = pluginMarket.state
     private val marketVisible = MutableStateFlow(false)
@@ -642,4 +650,21 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         info.addProperty("artwork", vodInfo?.pic.orEmpty())
         info
     }.getOrDefault(JsonObject())
+}
+
+/**
+ * Compatibility stubs for UI 1.1.19, built while Material was present: it
+ * imports these RecyclerView interfaces from the host, and without Material
+ * nothing in the host uses them, so R8 would strip them. Remove once the
+ * supported-UI pin moves past 1.1.19.
+ */
+@androidx.annotation.Keep
+internal object UiCompatInterfaces {
+    fun nestedScrolling(
+        view: androidx.recyclerview.widget.RecyclerView,
+    ): androidx.core.view.NestedScrollingChild = view
+
+    fun scrollVector(
+        layout: androidx.recyclerview.widget.LinearLayoutManager,
+    ): androidx.recyclerview.widget.RecyclerView.SmoothScroller.ScrollVectorProvider = layout
 }

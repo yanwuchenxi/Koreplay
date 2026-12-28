@@ -50,6 +50,7 @@ internal fun ModernHomeBody(
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
     onOpenCategories: () -> Unit,
+    onOpenSites: () -> Unit = {},
     onFolderBack: () -> Unit,
     onOpenDetail: (VodItem) -> Unit,
     onItemLongPress: (VodItem) -> Unit,
@@ -92,8 +93,14 @@ internal fun ModernHomeBody(
                         ModernEmpty(
                             icon = ModernIcons.Tv,
                             title = "暂无内容",
-                            message = "这个分类下还没有影片",
-                            actions = { ModernButton("刷新", onClick = onRefresh, prominent = false, height = 38.dp) },
+                            message = if (state.classes.isEmpty()) "这个站源没有返回分类" else "这个分类下还没有影片",
+                            actions = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ModernButton("刷新", onClick = onRefresh, prominent = false, height = 38.dp)
+                                    // 空站源时给一条退路：直接切回其他点播站源
+                                    ModernButton("切换站源", onClick = onOpenSites, height = 38.dp)
+                                }
+                            },
                         )
                     }
                     else -> HomeItemList(

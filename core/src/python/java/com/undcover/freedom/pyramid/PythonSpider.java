@@ -370,6 +370,19 @@ public class PythonSpider extends Spider {
     }
 
     @Override
+    public String action(String action) {
+        return action(action, null);
+    }
+
+    @Override
+    public String action(String action, String value) {
+        if (app == null || pySpider == null) return "";
+        PyLog.nw("action-" + name, paramLog(action));
+        PyObject po = app.callAttr("action", pySpider, action, value);
+        return po == null ? "" : replaceLocalUrl(po.toString());
+    }
+
+    @Override
     public void destroy() {
         try {
             if (app != null && pySpider != null) app.callAttr("destroy", pySpider);
