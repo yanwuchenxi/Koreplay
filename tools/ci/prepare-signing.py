@@ -69,7 +69,7 @@ def prepare_signing():
             "Missing required signing variables: " + ", ".join(missing)
         )
 
-    encoded_keystore = os.environ["ANDROID_KEYSTORE_BASE64"]
+    encoded_keystore = "".join(os.environ["ANDROID_KEYSTORE_BASE64"].split())
     try:
         keystore = base64.b64decode(encoded_keystore, validate=True)
     except (binascii.Error, ValueError):
