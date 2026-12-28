@@ -172,11 +172,11 @@ jobs:
           found=""
           # 工具链有独立 release，优先在那里找
           dedicated="$(gh release view "$TOOLCHAIN_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
-            --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' 2>/dev/null | head -n 1)"
+            --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' 2>/dev/null | head -n 1 || true)"
           if [[ -n "$dedicated" ]]; then found="$TOOLCHAIN_TAG $dedicated"; fi
           while [[ -z "$found" ]] && IFS= read -r tag; do
             name="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
-              --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' | head -n 1)"
+              --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' 2>/dev/null | head -n 1 || true)"
             if [[ -n "$name" ]]; then found="$tag $name"; break; fi
           done < <(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --json tagName --jq '.[].tagName')
           if [[ -n "$found" ]]; then
