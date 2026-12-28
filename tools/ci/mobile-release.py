@@ -214,7 +214,7 @@ def check_installed_ui(verifier, ui, host, *, pinned=False):
             if needed:
                 missing = verifier.missing_symbols(needed, offered)
                 if missing:
-                    details.append(f"{label}: {len(missing)} missing; " + ", ".join(sorted(missing)[:3]))
+                    details.append(f"{label}: {len(missing)} missing; " + ", ".join(sorted(missing)[:20]))
         raise ValueError(f"Host upgrade breaks released UI {ui['pluginVersion']} ({abi}): {error}. "
                          + "; ".join(details)) from error
 
