@@ -51,8 +51,6 @@
 -keep class android.support.** {*;}
 # 保留继承的
 
--dontwarn com.google.android.material.**
--dontnote com.google.android.material.**
 -dontwarn androidx.**
 #-keep public class * extends androidx.**
 

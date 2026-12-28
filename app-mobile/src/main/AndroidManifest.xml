@@ -40,6 +40,7 @@
             android:autoRemoveFromRecents="true"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:documentLaunchMode="intoExisting"
+            android:theme="@style/VpmModuleTheme"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- VPM 内嵌页 launch/permissions 结果中转（透明，无界面） -->

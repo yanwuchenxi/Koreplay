@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.ContextThemeWrapper
 import android.view.View
 import androidx.activity.ComponentActivity
 import com.fongmi.vodplus.module.CrawlerEngine
@@ -215,6 +216,24 @@ object VpmRuntime {
 
     @JvmStatic
     fun appContext(): Context = app
+
+
+    internal fun installDetailCapture() {
+        com.github.tvbox.osc.viewmodel.SourceViewModel.setDetailResponseListener { sourceKey, body ->
+            return@setDetailResponseListener captureDetail(sourceKey, body)
+        }
+    }
+
+    private fun captureDetail(sourceKey: String, body: String): Boolean {
+        return runCatching {
+            val root = JSONObject(body)
+            val item = root.optJSONArray("list")?.optJSONObject(0) ?: root
+            if (item.optString("site").isBlank()) item.put("site", sourceKey)
+            val matched = matchContent(item) != null
+            if (matched) mainHandler.post { openContent(app, item) }
+            matched
+        }.getOrDefault(false)
+    }
 
     @JvmStatic
     fun log(moduleId: String, message: String) {
@@ -968,7 +987,9 @@ object VpmRuntime {
     internal fun isModuleEnabled(id: String): Boolean =
         synchronized(lock) { records[id]?.enabled == true }
 
-    internal fun loaderOf(id: String): ClassLoader? =
+    /** 已加载模块的类加载器；ModuleCalls 派发回调时据此设置 TCCL。 */
+    @JvmStatic
+    fun loaderOf(id: String): ClassLoader? =
         synchronized(lock) { records[id]?.loader }
 
     internal fun manifestOf(id: String): ModuleManifest? =
@@ -1731,20 +1752,24 @@ object VpmRuntime {
      * 非 bundled 模块返回 base。按 base Activity 缓存包装上下文。
      */
     fun moduleViewContext(id: String, base: Context): Context {
-        val record = synchronized(lock) { records[id] } ?: return base
-        if (!record.manifest.skin.bundled()) return base
+        // ModuleUi 组件要求 Material 主题，宿主 Activity 是 AppCompat 主题，统一包一层。
+        val themedBase = ContextThemeWrapper(
+            base, com.github.tvbox.osc.mobile.R.style.VpmModuleTheme,
+        )
+        val record = synchronized(lock) { records[id] } ?: return themedBase
+        if (!record.manifest.skin.bundled()) return themedBase
         synchronized(lock) {
             if (record.viewContextBase?.get() === base) {
                 record.viewContext?.let { return it }
             }
         }
-        entryFor(id) ?: return base
-        val loader = synchronized(lock) { record.loader } ?: return base
+        entryFor(id) ?: return themedBase
+        val loader = synchronized(lock) { record.loader } ?: return themedBase
         val dir = moduleDir(record)
         val created = runCatching {
-            ModuleContext(base, id, File(dir, "module.vpm"), dataDir(id), loader)
+            ModuleContext(themedBase, id, File(dir, "module.vpm"), dataDir(id), loader)
         }.onFailure { log(id, "bundled 上下文创建失败：${it.javaClass.simpleName}") }
-            .getOrNull() ?: return base
+            .getOrNull() ?: return themedBase
         synchronized(lock) {
             record.viewContextBase = WeakReference(base)
             record.viewContext = created
