@@ -225,6 +225,7 @@ jobs:
       - name: Build, compare, version and publish changed packages
         id: publish
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/build-step.log") 2>&1
           chmod +x gradlew
           python3 tools/ci/test-protection.py
           python3 tools/ci/test-mobile-release.py
@@ -265,6 +266,11 @@ jobs:
           release_dir="$(find dist/releases -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
           python3 tools/ci/mobile-release.py write-notes --release "$release_dir" --tag "$RELEASE_TAG"
           echo "release_dir=$release_dir" >> "$GITHUB_OUTPUT"
+      - name: Surface build failure tail
+        if: failure()
+        run: |
+          tail -n 60 "$RUNNER_TEMP/build-step.log" > "$RUNNER_TEMP/tail.txt" || true
+          python3 -c "import pathlib; t=pathlib.Path('$RUNNER_TEMP/tail.txt').read_text(errors='replace'); print('::error::'+t.replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'))"
       - name: Verify guard material
         run: |
           # 发布物里不允许出现可读的密钥材料、明文载荷或旧版密钥标签
