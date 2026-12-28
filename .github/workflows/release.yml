@@ -2,6 +2,9 @@ name: YanPlay Build and release APK
 run-name: Incremental mobile release by @${{ github.actor }}
 
 on:
+  push:
+    branches: [yanplay-sovereign]
+    paths: ['.github/release-trigger.txt']
   workflow_dispatch:
     inputs:
       tag:
