@@ -108,7 +108,7 @@ internal class VpmPageHost(
      * 故统一包一层 Material3 主题；独立页 Activity 本身已是该主题，重复包无副作用。
      */
     private val themedContext: Context by lazy {
-        ContextThemeWrapper(activity, com.github.tvbox.osc.mobile.R.style.VpmModuleTheme)
+        ContextThemeWrapper(activity, activity.resources.getIdentifier("VpmModuleTheme", "style", activity.packageName))
     }
 
     override fun context(): Context = themedContext
