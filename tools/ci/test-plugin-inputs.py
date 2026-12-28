@@ -15,6 +15,7 @@ spec.loader.exec_module(plugin_inputs)
 class PluginInputsTests(unittest.TestCase):
     EXO = "player/src/media3/java/xyz/doikki/videoplayer/exo/Engine.java"
     IJK = "player/src/main/java/tv/danmaku/ijk/media/player/Engine.java"
+    MPV = "player/src/main/java/xyz/doikki/videoplayer/mpv/Engine.java"
     SHARED = "core/src/main/java/example/Shared.java"
     CONST = "core/src/main/java/example/Constants.java"
 
@@ -28,6 +29,7 @@ class PluginInputsTests(unittest.TestCase):
         self.git("config", "core.autocrlf", "false")
         self.write(self.EXO, "package xyz.doikki.videoplayer.exo; import example.Shared; public class Engine { int value = Shared.VALUE; }\n")
         self.write(self.IJK, "package tv.danmaku.ijk.media.player; public class Engine { int value = 1; }\n")
+        self.write(self.MPV, "package xyz.doikki.videoplayer.mpv; import example.Shared; public class Engine { int value = Shared.VALUE; }\n")
         self.write(self.SHARED, "package example; public class Shared { public static final int VALUE = Constants.VALUE; }\n")
         self.write(self.CONST, "package example; public class Constants { public static final int VALUE = 1; }\n")
         self.write("player/build.gradle", "dependencies { api 'example:player:1.0' }\n")
@@ -102,7 +104,7 @@ class PluginInputsTests(unittest.TestCase):
     def test_transitive_same_package_shared_constant_is_an_input(self):
         before = self.fingerprints()
         self.write(self.CONST, "package example; public class Constants { public static final int VALUE = 2; }\n")
-        self.assertEqual(self.changed(before), {f"media3/{abi}" for abi in plugin_inputs.ABIS})
+        self.assertEqual(self.changed(before), {f"{player}/{abi}" for player in ("media3", "mpv") for abi in plugin_inputs.ABIS})
 
     def test_static_import_and_fully_qualified_dependencies(self):
         self.write(self.IJK, "package tv.danmaku.ijk.media.player; import static example.Shared.VALUE; class Engine { int a = VALUE; example.Constants b; }\n")
