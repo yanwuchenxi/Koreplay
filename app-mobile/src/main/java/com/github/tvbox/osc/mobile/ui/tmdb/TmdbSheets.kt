@@ -129,7 +129,7 @@ fun TmdbMatchFailedSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         dragHandle = null,
-        containerColor = scheme.background,
+        containerColor = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor(),
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
         if (!showSearch) {
@@ -290,7 +290,7 @@ fun TmdbEditMatchSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         dragHandle = null,
-        containerColor = scheme.background,
+        containerColor = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor(),
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
         Column(

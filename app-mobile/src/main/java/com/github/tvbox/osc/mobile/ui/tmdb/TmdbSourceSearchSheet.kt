@@ -107,7 +107,7 @@ fun TmdbSourceSearchSheet(defaultQuery: String, onDismiss: () -> Unit, onPicked:
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 400
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = sheetState, dragHandle = null,
-        containerColor = scheme.background, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        containerColor = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor(), shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
         Column(Modifier.fillMaxWidth().fillMaxHeight(if (compact) 0.95f else 0.85f)) {
