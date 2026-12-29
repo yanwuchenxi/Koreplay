@@ -78,7 +78,7 @@ internal fun VpmExtensionsScreen() {
         }
     }
 
-    Surface(Modifier.fillMaxSize(), color = colors.background) {
+    Surface(Modifier.fillMaxSize(), color = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             PluginPageHeader(
                 title = "扩展",

@@ -63,7 +63,7 @@ fun VodLinkCategoryScreen(
     // 本页盖在沉浸详情页之上，返回键和系统栏图标都要自己声明，否则会被详情页的处理吃掉
     BackHandler { onBack() }
     SystemBarIconClaim(lightIcons = scheme.onSurface.isLightTone())
-    Surface(Modifier.fillMaxSize(), color = scheme.background) {
+    Surface(Modifier.fillMaxSize(), color = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor()) {
         Column(Modifier.fillMaxSize().horizontalSafePadding()) {
             Row(
                 Modifier

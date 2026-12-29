@@ -260,7 +260,7 @@ fun SettingsScreen(
                     onClick = onChangelog,
                 )
                 SettingsRow(icon = Icons.Rounded.Gavel, iconColor = SettingsTint.Brown, title = "免责声明", onClick = { showDisclaimer = true })
-                SettingsRow(icon = Icons.Rounded.Info, iconColor = SettingsTint.Blue, title = "关于 Koreplay",
+                SettingsRow(icon = Icons.Rounded.Info, iconColor = SettingsTint.Blue, title = "关于 YanPlay",
                     value = "v${versionName(context)}",
                     onClick = onAbout,
                     divider = hasTrailing("其他"),

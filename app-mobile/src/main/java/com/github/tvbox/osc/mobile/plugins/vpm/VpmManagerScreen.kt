@@ -146,7 +146,7 @@ internal fun VpmManagerScreen(onBack: () -> Unit, initialUri: android.net.Uri? =
     }
 
     BackHandler(onBack = onBack)
-    Surface(Modifier.fillMaxSize(), color = colors.background) {
+    Surface(Modifier.fillMaxSize(), color = com.github.tvbox.osc.mobile.ui.theme.glass.pageCanvasColor()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             PluginPageHeader(
                 title = "VPM 模块",

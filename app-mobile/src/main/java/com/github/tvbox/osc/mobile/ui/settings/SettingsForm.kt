@@ -120,7 +120,7 @@ fun SettingsFormDialog(
                         .heightIn(max = (screenHeight - 48).coerceAtLeast(320).dp)
                         .shadow(24.dp, CardShape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.28f))
                         .clip(CardShape)
-                        .background(scheme.surface)
+                        .background(scheme.surface.copy(alpha = 1f))
                         .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.07f), Color.Transparent), endY = 420f))
                         .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), CardShape),
                 ) {
@@ -154,7 +154,7 @@ fun SettingsFormDialog(
                     }
                     // 表单（超高时只有这里滚动）：下面还有内容时底部渐隐、按钮上方出一条分隔线，不会被硬切一刀
                     val scroll = rememberScrollState()
-                    val surface = scheme.surface
+                    val surface = scheme.surface.copy(alpha = 1f)
                     Box(Modifier.weight(1f, fill = false)) {
                         Column(
                             Modifier
