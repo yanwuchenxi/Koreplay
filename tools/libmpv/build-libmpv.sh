@@ -89,6 +89,17 @@ if [ ! -f deps/libplacebo/3rdparty/Vulkan-Headers/include/vulkan/vulkan_core.h ]
 		deps/libplacebo/3rdparty/Vulkan-Headers
 fi
 echo "Vulkan-Headers: $(ls deps/libplacebo/3rdparty/Vulkan-Headers/include/vulkan/vulkan_core.h)"
+# libplacebo 的 glslang find_library 没带 dirs（SPIRV 带了），非系统 prefix
+# 下必找不到 libglslang.a；给它补上 vulkan_lib_dirs
+python3 - <<'PYEOF'
+p = 'deps/libplacebo/src/glsl/meson.build'
+s = open(p).read()
+old = "cxx.find_library('glslang', required: required, static: static)"
+new = "cxx.find_library('glslang', required: required, static: static, dirs: vulkan_lib_dirs)"
+if old in s:
+    open(p, 'w').write(s.replace(old, new))
+    print('libplacebo glslang find_library patched')
+PYEOF
 pin libass 0.17.5 https://github.com/libass/libass.git
 pin dav1d 1.5.3 https://github.com/videolan/dav1d.git
 # ffmpeg 已由 IN_CI=1 锁定 n9.1
