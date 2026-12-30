@@ -40,6 +40,8 @@ jobs:
             bash tools/libmpv/build-libmpv.sh > "$RUNNER_TEMP/libmpv-build.log" 2>&1
           rc=$?
           tail -n 30 "$RUNNER_TEMP/libmpv-build.log"
+          grep -E '!!!|vulkan_|滤镜探针|collect 完成' "$RUNNER_TEMP/libmpv-build.log" | \
+            while IFS= read -r line; do echo "::notice::libmpv: $line"; done || true
           if [ $rc -ne 0 ]; then
             { grep -E '!!!|FAILED|Error' "$RUNNER_TEMP/libmpv-build.log" | tail -n 3; \
               tail -n 7 "$RUNNER_TEMP/libmpv-build.log"; } | while IFS= read -r line; do
