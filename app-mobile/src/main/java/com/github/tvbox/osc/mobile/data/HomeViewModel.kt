@@ -117,7 +117,13 @@ class HomeViewModel : ViewModel() {
     private val folderCoverCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val folderCoverInFlight: MutableSet<String> =
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
-    private val folderCoverSemaphore = Semaphore(3)
+    private val folderCoverSemaphore = Semaphore(1)
+    private val folderCoverJobs = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Job, Boolean>())
+    @Volatile private var folderCoverPausedUntil = 0L
+    private var folderCoverWakeJob: Job? = null
+    /** 补封面探活顺手拿到的第一页，用户真点进去时直接复用，不再排队重拉。 */
+    private data class FolderPageCache(val movie: Movie, val at: Long)
+    private val folderPageCache = java.util.concurrent.ConcurrentHashMap<String, FolderPageCache>()
     /** UI 末尾监听和首屏自动补页可能同时回调，补页入口必须不可重入。 */
     private val loadMoreMutex = Mutex()
     /** 串行落盘自定义站源的排序、置顶和删除，防止连续操作写盘乱序。 */
@@ -139,6 +145,23 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch {
             _state.collect { s ->
                 if (!sourcesReady || s.phase != LoadPhase.Ready) return@collect
+                if (s.listPhase == LoadPhase.Loading || s.refreshing || s.loadingMore) return@collect
+                val coverWaitMs = folderCoverPausedUntil - System.currentTimeMillis()
+                if (coverWaitMs > 0) {
+                    if (folderCoverWakeJob?.isActive != true) {
+                        folderCoverWakeJob = viewModelScope.launch {
+                            delay(coverWaitMs + 50L)
+                            val cur = _state.value
+                            if (sourcesReady && cur.phase == LoadPhase.Ready &&
+                                cur.listPhase != LoadPhase.Loading && !cur.refreshing && !cur.loadingMore) {
+                                enrichFolderCovers(cur.items)
+                                enrichFolderCovers(cur.recommend)
+                                cur.sections.values.forEach { enrichFolderCovers(it.items) }
+                            }
+                        }
+                    }
+                    return@collect
+                }
                 enrichFolderCovers(s.items)
                 enrichFolderCovers(s.recommend)
                 s.sections.values.forEach { enrichFolderCovers(it.items) }
@@ -553,6 +576,10 @@ class HomeViewModel : ViewModel() {
     private fun invalidateListRequests() {
         // 分区预览和分类列表共用一条请求通道（listMutex），先让用户这次请求插队
         pauseSections()
+        // 文件夹补封面是后台探活：用户一切换就停，别占 Spider 单车道
+        folderCoverPausedUntil = System.currentTimeMillis() + 2_000L
+        folderCoverJobs.toList().forEach { it.cancel() }
+        SourceViewModel.spiderExecutor.purgeLowPriority()
         ++listRequestId
         ++listGeneration
         loadingMore = false
@@ -1163,7 +1190,7 @@ class HomeViewModel : ViewModel() {
         // 源里抛异常也算这一次请求失败，别把 listPhase 留在 Loading
         val movie = try {
             when {
-                currentFolder != null -> fetchFolderList(folderSourceKey, currentFolder, page)
+                currentFolder != null -> fetchFolderList(folderSourceKey, currentFolder, page, bypassCache = refresh && _state.value.refreshing)
                 sortData != null -> fetchList(sortData, page)
                 else -> null
             }
@@ -1328,15 +1355,18 @@ class HomeViewModel : ViewModel() {
         // 单批上限防几百个文件夹排队打爆源；其余滚动/切分类时再补
         items.asSequence()
             .filter { it.isCategoryEntry && it.pic.isBlank() && it.action.isNullOrBlank() && it.id.isNotBlank() }
-            .take(60)
+            .take(24)
             .forEach { item ->
                 val key = item.sourceKey + "|" + item.id
                 val cached = folderCoverCache[key]
                 if (cached != null) {
                     applyFolderCover(key, cached)
                 } else if (folderCoverInFlight.add(key)) {
-                    viewModelScope.launch {
+                    lateinit var job: Job
+                    job = viewModelScope.launch {
                         try {
+                            // 先等用户会不会马上点；聚合源一页几十个文件夹时探活最伤
+                            delay(600L)
                             val pic = folderCoverSemaphore.withPermit {
                                 withTimeoutOrNull(12_000L) {
                                     fetchFolderCover(item.sourceKey, item.id, depth = 0)
@@ -1351,8 +1381,10 @@ class HomeViewModel : ViewModel() {
                             applyFolderCover(key, "")
                         } finally {
                             folderCoverInFlight.remove(key)
+                            folderCoverJobs.remove(job)
                         }
                     }
+                    folderCoverJobs.add(job)
                 }
             }
     }
@@ -1361,12 +1393,19 @@ class HomeViewModel : ViewModel() {
     private suspend fun fetchFolderCover(sourceKey: String, id: String, depth: Int): String {
         val requestSource = SourceViewModel()
         activeListSources += requestSource
-        val movie = try {
+        val xml = try {
             requestSource.listResult.request {
-                withContext(Dispatchers.IO) { requestSource.getList(sourceKey, id, 1, emptyMap()) }
-            }?.movie
+                withContext(Dispatchers.IO) { requestSource.getListLowPriority(sourceKey, id) }
+            }
         } finally {
             activeListSources -= requestSource
+        }
+        // 被用户请求清掉的探活不是失败：抛取消，别把空封面写死进会话缓存
+        if (xml?.msg == "purged-low-priority") throw CancellationException("folder cover purged")
+        val movie = xml?.movie
+        if (movie != null && !movie.videoList.isNullOrEmpty()) {
+            if (folderPageCache.size > 200) folderPageCache.clear()
+            folderPageCache[sourceKey + "|" + id + "|1"] = FolderPageCache(movie, System.currentTimeMillis())
         }
         val videos = movie?.videoList.orEmpty()
         videos.firstOrNull { !it.pic.isNullOrBlank() }?.pic?.let { return it }
@@ -1410,7 +1449,17 @@ class HomeViewModel : ViewModel() {
     }
 
     /** 文件夹按条目自己的站源和 id 拉，不能拿首页分类的 sortData 去问 */
-    private suspend fun fetchFolderList(sourceKey: String, id: String, page: Int): Movie? = listMutex.withLock {
+    private suspend fun fetchFolderList(sourceKey: String, id: String, page: Int, bypassCache: Boolean = false): Movie? {
+        if (page == 1 && !bypassCache) {
+            folderPageCache[sourceKey + "|" + id + "|1"]?.let { cached ->
+                if (System.currentTimeMillis() - cached.at < 120_000L) return cached.movie
+                folderPageCache.remove(sourceKey + "|" + id + "|1")
+            }
+        }
+        return fetchFolderListLocked(sourceKey, id, page)
+    }
+
+    private suspend fun fetchFolderListLocked(sourceKey: String, id: String, page: Int): Movie? = listMutex.withLock {
         val requestSource = SourceViewModel()
         activeListSources += requestSource
         try {
@@ -1737,7 +1786,7 @@ class HomeViewModel : ViewModel() {
 
     private companion object {
         /** 分类请求的最长等待：源不回包时放掉互斥锁，别把后面所有分类一起卡住 */
-        const val RequestTimeoutMs = 30_000L
+        const val RequestTimeoutMs = 45_000L
         const val TOOL_PLACEHOLDER_PIC = "file:///android_asset/placeholder_tool.png"
         const val FOLDER_PLACEHOLDER_PIC = "file:///android_asset/placeholder_folder.png"
 

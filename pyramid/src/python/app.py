@@ -53,12 +53,16 @@ def _java_request(session, method, url, kwargs):
             body = str(body)
     else:
         body = ""
+    timeout = kwargs.get("timeout")
+    if isinstance(timeout, (tuple, list)):
+        timeout = sum(float(x) for x in timeout if x)
     raw = _PythonHttp.request(
         method,
         url,
         json.dumps(headers, ensure_ascii=False),
         body,
         kwargs.get("allow_redirects", True),
+        float(timeout) if timeout else 0.0,
     )
     payload = json.loads(str(raw))
     if "error" in payload:
@@ -73,7 +77,7 @@ def _java_request(session, method, url, kwargs):
                 cookies.set(key.strip(), value.strip())
     return response
 
-_JAVA_FALLBACK_STATUS = (403, 429, 495, 496, 497, 525, 526, 527)
+_JAVA_FALLBACK_STATUS = (403, 495, 496, 497, 525, 526, 527)
 
 if not getattr(_session_request, "_tvbox_java_http_fallback", False):
     def _tvbox_session_request(self, method, url, **kwargs):

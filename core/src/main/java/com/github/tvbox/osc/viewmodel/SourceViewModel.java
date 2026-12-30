@@ -61,15 +61,18 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import okhttp3.Call;
 
@@ -174,8 +177,95 @@ public class SourceViewModel extends ViewModel {
         if (videos.size() > limit) out.append(" | ...").append(videos.size() - limit).append(" more");
     }
 
-    public static final ExecutorService spThreadPool = Executors.newSingleThreadExecutor();
+    /**
+     * Spider 仍是单车道（同一源实例/Session 不能并发乱入），但队列分优先级：
+     * 用户正在等的分类/详情先跑，文件夹补封面这类后台探活排后面且可被清掉。
+     * 旧 FIFO 下一个聚合源一页 60 个空封面文件夹会把用户点击堵在几十个探活后面。
+     */
+    public static final class SpiderExecutor extends AbstractExecutorService {
+        private static final class Task implements Runnable, Comparable<Task> {
+            final int priority;
+            final long sequence;
+            final Runnable runnable;
+            final Runnable onPurged;
+            Task(int priority, long sequence, Runnable runnable, Runnable onPurged) {
+                this.priority = priority;
+                this.sequence = sequence;
+                this.runnable = runnable;
+                this.onPurged = onPurged;
+            }
+            @Override public void run() { runnable.run(); }
+            @Override public int compareTo(Task other) {
+                int byPriority = Integer.compare(priority, other.priority);
+                return byPriority != 0 ? byPriority : Long.compare(sequence, other.sequence);
+            }
+        }
+        private final PriorityBlockingQueue<Task> queue = new PriorityBlockingQueue<>();
+        private final AtomicLong sequence = new AtomicLong();
+        private volatile boolean shutdown;
+        private final Thread worker = new Thread(() -> {
+            while (!shutdown || !queue.isEmpty()) {
+                try {
+                    queue.take().run();
+                } catch (InterruptedException e) {
+                    if (shutdown) return;
+                } catch (Throwable ignored) {
+                    // 单个 Spider 任务异常不能杀死整条车道
+                }
+            }
+        }, "yanplay-spider");
+        SpiderExecutor() {
+            worker.setDaemon(true);
+            worker.start();
+        }
+        @Override public void execute(Runnable command) { enqueue(command, 0, null); }
+        public void executeLowPriority(Runnable command, Runnable onPurged) { enqueue(command, 10, onPurged); }
+        private void enqueue(Runnable command, int priority, Runnable onPurged) {
+            if (command == null) throw new NullPointerException("command");
+            if (shutdown) throw new java.util.concurrent.RejectedExecutionException("spider executor shutdown");
+            queue.offer(new Task(priority, sequence.getAndIncrement(), command, onPurged));
+        }
+        /** 用户请求进队前清掉还没开始的后台探活，并回调等待方，别让它挂满超时。 */
+        public int purgeLowPriority() {
+            List<Task> purged = new ArrayList<>();
+            queue.removeIf(task -> {
+                if (task.priority > 0) purged.add(task);
+                return task.priority > 0;
+            });
+            for (Task task : purged) {
+                if (task.onPurged != null) {
+                    try { task.onPurged.run(); } catch (Throwable ignored) { }
+                }
+            }
+            return purged.size();
+        }
+        @Override public void shutdown() { shutdown = true; worker.interrupt(); }
+        @Override public List<Runnable> shutdownNow() {
+            shutdown = true;
+            List<Runnable> pending = new ArrayList<>();
+            Task task;
+            while ((task = queue.poll()) != null) pending.add(task.runnable);
+            worker.interrupt();
+            return pending;
+        }
+        @Override public boolean isShutdown() { return shutdown; }
+        @Override public boolean isTerminated() { return shutdown && !worker.isAlive(); }
+        @Override public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+            long millis = unit.toMillis(timeout);
+            if (millis > 0) worker.join(millis);
+            return isTerminated();
+        }
+    }
+
+    public static final SpiderExecutor spiderExecutor = new SpiderExecutor();
+    // 字段类型保持 ExecutorService，老插件按旧描述符引用时不炸
+    public static final ExecutorService spThreadPool = spiderExecutor;
     private static final ExecutorService httpPrepareThreadPool = Executors.newFixedThreadPool(3);
+
+    /** 分类不是播放：源配置 timeout 常用 15 秒给播放，聚合源进站判型要更久，下限抬到 30。 */
+    private static int spiderCategoryTimeoutSeconds(SourceBean bean) {
+        return Math.min(45, Math.max(30, bean.getPlayTimeoutSeconds()));
+    }
     private final Map<String, Future<?>> sortTasks = new ConcurrentHashMap<>();
     private final Map<String, Future<?>> listTasks = new ConcurrentHashMap<>();
 
@@ -345,7 +435,7 @@ public class SourceViewModel extends ViewModel {
                     });
                     String sortJson = null;
                     try {
-                        sortJson = future.get(30, TimeUnit.SECONDS);
+                        sortJson = future.get(45, TimeUnit.SECONDS);
                     } catch (TimeoutException e) {
                         LOG.i("echo--getSort-timeout--" + sourceBean.getKey());
                         e.printStackTrace();
@@ -396,6 +486,7 @@ public class SourceViewModel extends ViewModel {
                     }
                 }
             };
+            spiderExecutor.purgeLowPriority();
             Future<?> task = httpPrepareThreadPool.submit(waitResponse);
             sortTasks.put(sourceKey, task);
         } else if (type == 0 || type == 1) {
@@ -556,6 +647,7 @@ public class SourceViewModel extends ViewModel {
         trace("list", homeSourceBean, "开始", "method=categoryContent id=" + safe(sortData.id) + " page=" + page + " filters=" + sortData.filterSelect);
         int type = homeSourceBean.getType();
         if (usesSpider(homeSourceBean)) {
+            spiderExecutor.purgeLowPriority();
             Future<?> task = spThreadPool.submit(new Runnable() {
                 @Override
                 public void run() {
@@ -569,7 +661,7 @@ public class SourceViewModel extends ViewModel {
                     });
                     String json = null;
                     try {
-                        json = future.get(homeSourceBean.getPlayTimeoutSeconds(), TimeUnit.SECONDS);
+                        json = future.get(spiderCategoryTimeoutSeconds(homeSourceBean), TimeUnit.SECONDS);
 //                        LOG.i("echo-categoryContent:"+json);
                     } catch (TimeoutException e) {
                         LOG.i("echo--getList-timeout--" + homeSourceBean.getKey());
@@ -705,6 +797,15 @@ public class SourceViewModel extends ViewModel {
 
     /** Loads a category page of one source with extend filters (vod_content category links). */
     public void getList(String sourceKey, String id, int page, Map<String, String> filters) {
+        getList(sourceKey, id, page, filters, false);
+    }
+
+    /** 后台补封面专用：排在用户请求后面，用户请求进队时还没开始的会被清掉。 */
+    public void getListLowPriority(String sourceKey, String id) {
+        getList(sourceKey, id, 1, null, true);
+    }
+
+    private void getList(String sourceKey, String id, int page, Map<String, String> filters, boolean lowPriority) {
         final long startedAt = System.currentTimeMillis();
         final SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         if (sourceBean == null || TextUtils.isEmpty(id)) {
@@ -716,7 +817,7 @@ public class SourceViewModel extends ViewModel {
         final int type = sourceBean.getType();
         trace("list", sourceBean, "开始", "method=categoryContent id=" + id + " page=" + pg + " filters=" + extendParams);
         if (usesSpider(sourceBean)) {
-            spThreadPool.execute(new Runnable() {
+            Runnable task = new Runnable() {
                 @Override
                 public void run() {
                     ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -729,7 +830,7 @@ public class SourceViewModel extends ViewModel {
                     });
                     String json = null;
                     try {
-                        json = future.get(sourceBean.getPlayTimeoutSeconds(), TimeUnit.SECONDS);
+                        json = future.get(lowPriority ? 12 : spiderCategoryTimeoutSeconds(sourceBean), TimeUnit.SECONDS);
                     } catch (Throwable ignored) {
                         future.cancel(true);
                     } finally {
@@ -743,7 +844,17 @@ public class SourceViewModel extends ViewModel {
                         }
                     }
                 }
-            });
+            };
+            if (lowPriority) {
+                spiderExecutor.executeLowPriority(task, () -> {
+                    AbsXml purged = new AbsXml();
+                    purged.msg = "purged-low-priority";
+                    listResult.postValue(purged);
+                });
+            } else {
+                spiderExecutor.purgeLowPriority();
+                spThreadPool.execute(task);
+            }
         } else if (type == 0 || type == 1) {
             GetRequest<String> request = OkGo.<String>get(sourceBean.getApi())
                     .tag(sourceBean.getKey() + "_folder")

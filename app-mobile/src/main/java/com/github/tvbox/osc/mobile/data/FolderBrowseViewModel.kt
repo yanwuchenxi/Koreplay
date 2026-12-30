@@ -221,6 +221,6 @@ class FolderBrowseViewModel : ViewModel() {
         }
 
     private companion object {
-        const val RequestTimeoutMs = 30_000L
+        const val RequestTimeoutMs = 45_000L
     }
 }
