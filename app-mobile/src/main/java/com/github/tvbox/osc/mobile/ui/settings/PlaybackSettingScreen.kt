@@ -436,7 +436,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
 
         SettingsGroup(
             "音效增强",
-            footer = "EXO 内核全功能（自研 DSP）；MPV 内核因 libmpv 滤镜被构建裁剪，仅对白增强 downmix 生效。改动下次起播生效，默认全关。",
+            footer = "EXO 内核走自研 DSP，MPV 内核走自编译 libmpv 的 lavfi 滤镜链，两边全功能。改动下次起播生效，默认全关。",
         ) {
             SettingsBlock(title = "响度模式", hint = "夜间对白压爆点抬对白；响度归一让不同源音量一致（慢速调整）") {
                 SettingsChoices(

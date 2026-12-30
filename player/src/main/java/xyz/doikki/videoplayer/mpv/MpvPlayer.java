@@ -324,10 +324,12 @@ public class MpvPlayer extends AbstractPlayer
     }
 
     /**
-     * 音效增强（MPV 侧）：探针确认 libmpv 1.5.1 的 libavfilter 被裁剪到仅
-     * abuffer/abuffersink/aresample，dynaudnorm/loudnorm/firequalizer 等 lavfi
-     * 滤镜不存在，af=lavfi 下发必失败。故夜间/响度/EQ 在 EXO 内核由 Media3
-     * DSP 处理器实现；MPV 只做原生对白 downmix（强制立体声+归一），其余记日志说明。
+     * 音效增强（MPV 侧）：自编译 libmpv（tools/libmpv，完整 lavfi 滤镜）后
+     * 夜间/响度/EQ 走 af=lavfi 滤镜链，与 EXO DSP 同设置键、同预设增益；
+     * 对白增强仍用原生 downmix（强制立体声+归一，抬中置）。
+     * 旧裁剪版 libmpv 上 lavfi 链会在起播时报错——设置 af 本身 rc 只反映
+     * 选项合法性，滤镜缺失在日志里可见；正式包已换自编译版。
+     * 处理顺序与 EXO 一致：EQ → 动态（压缩/响度）→ 限幅。
      */
     private void applyAudioEnhance() {
         int mode = prefInt("mobile_audio_mode", 0);
@@ -339,9 +341,56 @@ public class MpvPlayer extends AbstractPlayer
             int rcNorm = mMpv.setOptionString("audio-normalize-downmix", "yes");
             PlaybackEventLog.log("MPV 对白增强 downmix stereo rc=" + rcCh + "/" + rcNorm);
         }
-        if (mode != 0 || eq != 0) {
-            PlaybackEventLog.log("MPV 音效 mode=" + mode + " eq=" + eq
-                    + "：libmpv lavfi 滤镜被构建裁剪，MPV 内核不生效，EXO 内核生效");
+        java.util.List<String> chain = new java.util.ArrayList<>();
+        int[] gains = eqGains(eq);
+        if (gains != null) {
+            int[] freqs = {60, 230, 910, 3600, 14000};
+            for (int i = 0; i < freqs.length; i++) {
+                if (gains[i] == 0) continue;
+                chain.add("equalizer=f=" + freqs[i] + ":width_type=o:width=1.1:g=" + gains[i]);
+            }
+        }
+        if (mode == 1) {
+            // 夜间对白：-24dB 阈值 4:1 压缩 + 约 6dB 补偿（同 EXO 参数口径）
+            chain.add("acompressor=threshold=0.063:ratio=4:attack=5:release=250:makeup=2");
+        } else if (mode == 2) {
+            // 响度归一：EBU R128 单遍动态，目标 -18 LUFS（同 EXO -18dBFS 口径）
+            chain.add("loudnorm=I=-18:TP=-1.5:LRA=11");
+        }
+        if (!chain.isEmpty()) {
+            chain.add("alimiter=limit=0.95");
+            String af = "lavfi=[" + String.join(",", chain) + "]";
+            int rc = mMpv.setOptionString("af", af);
+            PlaybackEventLog.log("MPV 音效 lavfi mode=" + mode + " eq=" + eq
+                    + " rc=" + rc + " af=" + af);
+        }
+    }
+
+    /** EQ 预设增益（与 EXO AudioEnhanceProcessor 同表）；null = EQ 关。 */
+    private static int[] eqGains(int preset) {
+        switch (preset) {
+            case 1: return new int[]{6, 3, 0, 0, 0};       // 低音
+            case 2: return new int[]{-2, 0, 3, 4, 1};      // 人声
+            case 3: return new int[]{0, 0, 1, 3, 5};       // 明亮
+            case 4: {                                       // 自定义五段
+                int[] gains = new int[5];
+                String stored;
+                try {
+                    stored = Hawk.get("mobile_audio_eq_gains", "0,0,0,0,0");
+                } catch (Throwable ignored) {
+                    stored = "0,0,0,0,0";
+                }
+                String[] parts = (stored == null ? "" : stored).split(",");
+                for (int i = 0; i < 5; i++) {
+                    int v = 0;
+                    if (i < parts.length) {
+                        try { v = Integer.parseInt(parts[i].trim()); } catch (Throwable ignored) {}
+                    }
+                    gains[i] = Math.max(-12, Math.min(12, v));
+                }
+                return gains;
+            }
+            default: return null;
         }
     }
 

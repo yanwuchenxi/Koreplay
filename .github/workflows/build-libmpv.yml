@@ -1,0 +1,54 @@
+name: Build libmpv (self-compiled, full lavfi)
+
+# 自编译 libmpv 迭代/验证用：push 到 tools/libmpv/** 自动跑，
+# 产物上传 artifact；正式打包由 release.yml 内嵌同一步骤（带缓存）。
+on:
+  push:
+    branches: [yanplay-sovereign]
+    paths: ['tools/libmpv/**', '.github/workflows/build-libmpv.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-libmpv-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-libmpv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq autoconf pkgconf libtool ninja-build \
+            gperf nasm patchelf cmake
+          sudo pip3 install --break-system-packages 'meson<1.13.0'
+      - name: Cache native prefix and dep build dirs
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/libmpv-work/mpv-android/buildscripts/prefix
+            build/libmpv-work/mpv-android/buildscripts/deps/*/_build*
+          key: libmpv-prefix-${{ hashFiles('tools/libmpv/build-libmpv.sh') }}
+          restore-keys: |
+            libmpv-prefix-
+      - name: Build libmpv (arm64 + armv7)
+        run: |
+          chmod +x tools/libmpv/build-libmpv.sh
+          OUT_DIR="$GITHUB_WORKSPACE/build/libmpv-out" \
+          WORK_DIR="$GITHUB_WORKSPACE/build/libmpv-work" \
+            bash tools/libmpv/build-libmpv.sh 2>&1 | tee "$RUNNER_TEMP/libmpv-build.log"
+          cat build/libmpv-out/BUILD-INFO.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libmpv-selfbuilt
+          path: build/libmpv-out
+          retention-days: 14

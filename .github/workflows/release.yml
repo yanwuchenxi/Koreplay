@@ -222,6 +222,29 @@ jobs:
           echo "KOREPLAY_OLLVM_PREBUILT=1" >> "$GITHUB_ENV"
           echo "KOREPLAY_OLLVM_ABIS=${GUARD_ABIS:-arm64-v8a,armeabi-v7a}" >> "$GITHUB_ENV"
 
+      - name: Cache self-built libmpv
+        id: libmpv-cache
+        uses: actions/cache@v4
+        with:
+          path: build/libmpv-out
+          key: libmpv-out-${{ hashFiles('tools/libmpv/build-libmpv.sh') }}
+      - name: Build self-built libmpv (full lavfi, dual ABI)
+        if: steps.libmpv-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq autoconf pkgconf libtool ninja-build \
+            gperf nasm patchelf cmake
+          sudo pip3 install --break-system-packages 'meson<1.13.0'
+          chmod +x tools/libmpv/build-libmpv.sh
+          OUT_DIR="$GITHUB_WORKSPACE/build/libmpv-out" \
+          WORK_DIR="$GITHUB_WORKSPACE/build/libmpv-work" \
+            bash tools/libmpv/build-libmpv.sh 2>&1 | tee "$RUNNER_TEMP/libmpv-build.log"
+      - name: Export self-built libmpv for Gradle
+        run: |
+          test -f build/libmpv-out/arm64-v8a/libmpv.so
+          test -f build/libmpv-out/armeabi-v7a/libmpv.so
+          echo "YANPLAY_LIBMPV_DIR=$GITHUB_WORKSPACE/build/libmpv-out" >> "$GITHUB_ENV"
+          { echo '### 自编译 libmpv'; cat build/libmpv-out/BUILD-INFO.txt; } >> "$GITHUB_STEP_SUMMARY"
       - name: Build, compare, version and publish changed packages
         id: publish
         run: |

@@ -73,8 +73,15 @@ mpvRenames.each { from, to ->
     if (from.length() != to.length()) throw new GradleException("mpv rename must keep length: $from -> $to")
 }
 def mpvOutDir = layout.buildDirectory.dir('generated/mpv')
+// 自编译 libmpv（tools/libmpv/build-libmpv.sh，完整 lavfi 滤镜）注入：
+// CI 设置 YANPLAY_LIBMPV_DIR=<out>（含 arm64-v8a/armeabi-v7a 子目录，
+// 原名 .so）时，libmpv+ffmpeg 七库+libc++_shared 用自编译版覆盖 AAR 的
+// 裁剪版；jdtech Java/JNI（classes.jar/libplayer.so）仍取自 AAR。
+// 未设置时行为与旧版完全一致（本地编译验证走 AAR）。
+def selfBuiltMpvDir = System.getenv('YANPLAY_LIBMPV_DIR')
 tasks.register('prepareMpvNative') {
     inputs.files(configurations.mpvAar)
+    if (selfBuiltMpvDir) inputs.dir(selfBuiltMpvDir)
     outputs.dir(mpvOutDir)
     doLast {
         def aar = configurations.mpvAar.singleFile
@@ -97,6 +104,10 @@ tasks.register('prepareMpvNative') {
             }
             data
         }
+        def selfBuilt = selfBuiltMpvDir ? new File(selfBuiltMpvDir) : null
+        def selfBuiltLibs = ['libmpv.so', 'libavcodec.so', 'libavdevice.so', 'libavfilter.so',
+                             'libavformat.so', 'libavutil.so', 'libswresample.so', 'libswscale.so',
+                             'libc++_shared.so'] as Set
         new java.util.zip.ZipFile(aar).withCloseable { zip ->
             zip.entries().each { entry ->
                 if (entry.directory) return
@@ -133,12 +144,32 @@ tasks.register('prepareMpvNative') {
                     def parts = entry.name.split('/')
                     def abi = parts[1]
                     if (!(abi in ['arm64-v8a', 'armeabi-v7a'])) return
+                    // 自编译版覆盖的库跳过 AAR 版（下面统一注入）
+                    if (selfBuilt && parts[2] in selfBuiltLibs) return
                     def name = mpvRenames.getOrDefault(parts[2], parts[2])
                     def target = new File(out, "jniLibs/$abi/$name")
                     target.parentFile.mkdirs()
                     target.bytes = patch(zip.getInputStream(entry).readAllBytes())
                 }
             }
+        }
+        if (selfBuilt) {
+            ['arm64-v8a', 'armeabi-v7a'].each { abi ->
+                selfBuiltLibs.each { lib ->
+                    def src = new File(selfBuilt, "$abi/$lib")
+                    if (!src.isFile()) throw new GradleException(
+                        "自编译 libmpv 缺文件: $src（先跑 tools/libmpv/build-libmpv.sh）")
+                    def name = mpvRenames.getOrDefault(lib, lib)
+                    def target = new File(out, "jniLibs/$abi/$name")
+                    target.parentFile.mkdirs()
+                    target.bytes = patch(src.bytes)
+                }
+            }
+            def info = new File(selfBuilt, 'BUILD-INFO.txt')
+            println "mpv native: 自编译 libmpv 注入 $selfBuilt" +
+                (info.isFile() ? " [${info.text.replaceAll(/\s+/, ' ').trim()}]" : '')
+        } else {
+            println 'mpv native: 使用 midasvo AAR 裁剪版（未设置 YANPLAY_LIBMPV_DIR）'
         }
     }
 }
