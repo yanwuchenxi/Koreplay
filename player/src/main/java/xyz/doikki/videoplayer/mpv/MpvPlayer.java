@@ -102,8 +102,10 @@ public class MpvPlayer extends AbstractPlayer
             mMpv.addObserver(this);
             // 转发 mpv warn+ 日志进诊断流水（此前完全没接，lavf 报错无从定位）
             mMpv.addLogObserver(this);
-            mMpv.requestLogMessages("warn");
+            mMpv.requestLogMessages("info");
             mMpv.init();
+            PlaybackEventLog.log("MPV 版本 mpv=" + mMpv.getPropertyString("mpv-version")
+                    + " ffmpeg=" + mMpv.getPropertyString("ffmpeg-version"));
             observe();
             if (mSurface != null) attachSurfaceSync(mSurface);
         } catch (Throwable error) {
@@ -155,6 +157,13 @@ public class MpvPlayer extends AbstractPlayer
             mMpv.setOptionString("vo", mVo);
         }
         mMpv.setOptionString("gpu-context", "android");
+        if ("gpu-next".equals(mVo)) {
+            // 自编译 libmpv 带 Vulkan 后 gpu-api=auto 可能选 androidvk 上下文，
+            // 与旧裁剪版（无 Vulkan、自动 OpenGL）行为不一致且真机未验；
+            // 默认显式 OpenGL 回到已验证路径，mpv.conf 写 gpu-api=vulkan 仍可覆盖试
+            int rcApi = mMpv.setOptionString("gpu-api", "opengl");
+            PlaybackEventLog.log("MPV gpu-next gpu-api=opengl rc=" + rcApi);
+        }
 
         String hwdec;
         switch (prefInt("mobile_mpv_hwdec", 0)) {
@@ -800,7 +809,8 @@ public class MpvPlayer extends AbstractPlayer
             // 恢复用户选的渲染器（此前写死 gpu，gpu-next 被写回）
             mMpv.setPropertyString("vo", mVo);
             PlaybackEventLog.log("MPV attachSurface vo=" + mVo
-                    + " actual=" + mMpv.getPropertyString("vo"));
+                    + " actual=" + mMpv.getPropertyString("vo")
+                    + " gpu-api=" + mMpv.getPropertyString("gpu-api"));
         } catch (Throwable error) {
             PlaybackEventLog.log("MPV attachSurface 失败: " + error);
         }
