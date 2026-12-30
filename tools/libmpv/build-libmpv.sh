@@ -238,19 +238,25 @@ collect() {
 	echo "--- $abi ---"
 	ls -la "$dest"
 	# 滤镜探针：音效滤镜必须在 libavfilter 里，缺一个就失败（这正是自编译的目的）
+	# 注意 pipefail + grep -q 早退会让 strings 吃 SIGPIPE 误判缺失，
+	# 先落临时文件再 grep（release 实测踩过，standalone 侥幸通过）
+	strings "$dest/libavfilter.so" > "$dest/.avfilter-strings.txt"
 	for filter in dynaudnorm loudnorm firequalizer sofalizer stereowiden \
-			acompressor aequalizer bass treble pan loudnorm; do
-		if ! strings "$dest/libavfilter.so" | grep -qx "$filter"; then
+			acompressor aequalizer bass treble pan; do
+		if ! grep -qx "$filter" "$dest/.avfilter-strings.txt"; then
 			echo "!!! libavfilter 缺滤镜 $filter（$abi）" >&2
 			exit 1
 		fi
 	done
+	rm -f "$dest/.avfilter-strings.txt"
 	echo "滤镜探针通过: dynaudnorm/loudnorm/firequalizer/sofalizer/stereowiden/... ($abi)"
-	if strings "$dest/libmpv.so" | grep -q "vkCreateInstance"; then
+	strings "$dest/libmpv.so" > "$dest/.mpv-strings.txt"
+	if grep -q "vkCreateInstance" "$dest/.mpv-strings.txt"; then
 		echo "vulkan_$abi=present" >> "$OUT_DIR/BUILD-INFO.txt"
 	else
 		echo "vulkan_$abi=absent" >> "$OUT_DIR/BUILD-INFO.txt"
 	fi
+	rm -f "$dest/.mpv-strings.txt"
 	"$READELF" -d "$dest/libmpv.so" | grep -E 'NEEDED|SONAME' || true
 }
 collect arm64 arm64-v8a aarch64-linux-android
