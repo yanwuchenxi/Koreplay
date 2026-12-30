@@ -53,6 +53,15 @@ object PlaybackPrefs {
     private const val KEY_MPV_CACHE = "mobile_mpv_cache"
     private const val KEY_MPV_TLS_SKIP_VERIFY = "mobile_mpv_tls_skip_verify"
     private const val KEY_MPV_ANIME4K = "mobile_mpv_anime4k"
+    private const val KEY_MPV_UPSCALE = "mobile_mpv_upscale"
+    private const val KEY_MPV_CAS = "mobile_mpv_cas"
+    private const val KEY_MPV_CHROMA = "mobile_mpv_chroma"
+    private const val KEY_MPV_DEBAND_LEVEL = "mobile_mpv_deband_level"
+    // 音效增强（EXO 走 Media3 DSP 处理器，MPV 仅原生 downmix；键名与处理器读取处一致）
+    private const val KEY_AUDIO_MODE = "mobile_audio_mode"
+    private const val KEY_AUDIO_DIALOGUE = "mobile_audio_dialogue"
+    private const val KEY_AUDIO_EQ_PRESET = "mobile_audio_eq_preset"
+    private const val KEY_AUDIO_EQ_GAINS = "mobile_audio_eq_gains"
     private const val KEY_MPV_BRIGHTNESS = "mobile_mpv_brightness"
     private const val KEY_MPV_CONTRAST = "mobile_mpv_contrast"
     private const val KEY_MPV_SATURATION = "mobile_mpv_saturation"
@@ -341,10 +350,77 @@ object PlaybackPrefs {
         get() = Hawk.get(KEY_MPV_TLS_SKIP_VERIFY, false)
         set(value) { Hawk.put(KEY_MPV_TLS_SKIP_VERIFY, value) }
 
-    /** Anime4K 超分：0 关（默认），1 快速（S 级），2 均衡（M 级） */
+    /** Anime4K 超分：0 关（默认），1 快速（S 级），2 均衡（M 级）；旧键保留兼容降级 */
     var mpvAnime4k: Int
         get() = Hawk.get(KEY_MPV_ANIME4K, 0).coerceIn(0, 2)
         set(value) { Hawk.put(KEY_MPV_ANIME4K, value.coerceIn(0, 2)) }
+
+    /**
+     * 超分模式单选：0 关，1 SGSR（真人省电），2 ArtCNN（真人画质），
+     * 3 Anime4K 快速，4 Anime4K 均衡。新键未写时从旧 Anime4K 档位迁移。
+     */
+    var mpvUpscale: Int
+        get() {
+            val stored = Hawk.get(KEY_MPV_UPSCALE, -1)
+            if (stored >= 0) return stored.coerceIn(0, 4)
+            return when (mpvAnime4k) { 1 -> 3; 2 -> 4; else -> 0 }
+        }
+        set(value) {
+            val v = value.coerceIn(0, 4)
+            Hawk.put(KEY_MPV_UPSCALE, v)
+            // 同步旧键，降级旧版时 Anime4K 档位不丢（SGSR/ArtCNN 旧版无对应，记关）
+            Hawk.put(KEY_MPV_ANIME4K, when (v) { 3 -> 1; 4 -> 2; else -> 0 })
+        }
+
+    /** CAS 锐化强度 0..100，0 关（默认） */
+    var mpvCas: Int
+        get() = Hawk.get(KEY_MPV_CAS, 0).coerceIn(0, 100)
+        set(value) { Hawk.put(KEY_MPV_CAS, value.coerceIn(0, 100)) }
+
+    /** 色度增强（KrigBilateral 色度升采样），默认关 */
+    var mpvChroma: Boolean
+        get() = Hawk.get(KEY_MPV_CHROMA, false)
+        set(value) { Hawk.put(KEY_MPV_CHROMA, value) }
+
+    /** 去色带档位：0 关，1 标准（mpv 内置），2 强（hdeband shader）。旧开关迁移。 */
+    var mpvDebandLevel: Int
+        get() {
+            val stored = Hawk.get(KEY_MPV_DEBAND_LEVEL, -1)
+            if (stored >= 0) return stored.coerceIn(0, 2)
+            return if (mpvDeband) 1 else 0
+        }
+        set(value) {
+            val v = value.coerceIn(0, 2)
+            Hawk.put(KEY_MPV_DEBAND_LEVEL, v)
+            Hawk.put(KEY_MPV_DEBAND, v > 0)
+        }
+
+    /** 响度模式：0 关（默认），1 夜间对白（动态压缩），2 响度归一（慢速 AGC） */
+    var audioMode: Int
+        get() = Hawk.get(KEY_AUDIO_MODE, 0).coerceIn(0, 2)
+        set(value) { Hawk.put(KEY_AUDIO_MODE, value.coerceIn(0, 2)) }
+
+    /** 对白增强：多声道 downmix 抬高中置，默认关 */
+    var audioDialogue: Boolean
+        get() = Hawk.get(KEY_AUDIO_DIALOGUE, false)
+        set(value) { Hawk.put(KEY_AUDIO_DIALOGUE, value) }
+
+    /** EQ 预设：0 关（默认），1 低音，2 人声，3 明亮，4 自定义（五段滑杆） */
+    var audioEqPreset: Int
+        get() = Hawk.get(KEY_AUDIO_EQ_PRESET, 0).coerceIn(0, 4)
+        set(value) { Hawk.put(KEY_AUDIO_EQ_PRESET, value.coerceIn(0, 4)) }
+
+    /** 自定义 EQ 五段增益 dB（60/230/910/3600/14000Hz），逗号串持久化 */
+    fun audioEqGain(band: Int): Int {
+        val parts = Hawk.get(KEY_AUDIO_EQ_GAINS, "0,0,0,0,0").split(",")
+        return parts.getOrNull(band)?.toIntOrNull()?.coerceIn(-12, 12) ?: 0
+    }
+
+    fun setAudioEqGain(band: Int, gain: Int) {
+        val gains = IntArray(5) { audioEqGain(it) }
+        if (band in 0..4) gains[band] = gain.coerceIn(-12, 12)
+        Hawk.put(KEY_AUDIO_EQ_GAINS, gains.joinToString(","))
+    }
 
     // 画面调节（mpv brightness/contrast/saturation/hue/gamma，-100..100，0 为原样）
     var mpvBrightness: Int
@@ -385,6 +461,8 @@ object PlaybackPrefs {
             KEY_ONLINE_SUB_SOURCE, KEY_ONLINE_SUB_AUTO_SEARCH, KEY_ONLINE_SUB_AUTO_MOUNT,
             KEY_MPV_HWDEC, KEY_MPV_RENDERER, KEY_MPV_SCALE,
             KEY_MPV_DEBAND, KEY_MPV_INTERPOLATION, KEY_MPV_CACHE, KEY_MPV_TLS_SKIP_VERIFY, KEY_MPV_ANIME4K,
+            KEY_MPV_UPSCALE, KEY_MPV_CAS, KEY_MPV_CHROMA, KEY_MPV_DEBAND_LEVEL,
+            KEY_AUDIO_MODE, KEY_AUDIO_DIALOGUE, KEY_AUDIO_EQ_PRESET, KEY_AUDIO_EQ_GAINS,
             KEY_MPV_BRIGHTNESS, KEY_MPV_CONTRAST, KEY_MPV_SATURATION, KEY_MPV_HUE, KEY_MPV_GAMMA,
         ).forEach { Hawk.delete(it) }
         backgroundPlayState.value = false

@@ -132,7 +132,7 @@ public class ExoPlayer extends ExoMediaPlayer {
     }
 
     private RenderersFactory buildRenderersFactory(Context context) {
-        return new DefaultRenderersFactory(context)
+        return new xyz.doikki.videoplayer.exo.AudioEnhanceRenderersFactory(context)
                 .setEnableDecoderFallback(true)
                 .setDolbyVisionOutputPolicy(dolbyVisionOutputPolicy)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);

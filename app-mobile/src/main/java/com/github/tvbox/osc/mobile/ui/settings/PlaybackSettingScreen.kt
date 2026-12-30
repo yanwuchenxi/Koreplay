@@ -188,7 +188,6 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     val mpvHwdec = remember(resetKey) { Pref(PlaybackPrefs.mpvHwdec) { PlaybackPrefs.mpvHwdec = it } }
     val mpvRenderer = remember(resetKey) { Pref(PlaybackPrefs.mpvRenderer) { PlaybackPrefs.mpvRenderer = it } }
     val mpvScale = remember(resetKey) { Pref(PlaybackPrefs.mpvScale) { PlaybackPrefs.mpvScale = it } }
-    val mpvDeband = remember(resetKey) { Pref(PlaybackPrefs.mpvDeband) { PlaybackPrefs.mpvDeband = it } }
     val mpvInterpolation = remember(resetKey) {
         Pref(PlaybackPrefs.mpvInterpolation) { PlaybackPrefs.mpvInterpolation = it }
     }
@@ -196,7 +195,16 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     val mpvTlsSkipVerify = remember(resetKey) {
         Pref(PlaybackPrefs.mpvTlsSkipVerify) { PlaybackPrefs.mpvTlsSkipVerify = it }
     }
-    val mpvAnime4k = remember(resetKey) { Pref(PlaybackPrefs.mpvAnime4k) { PlaybackPrefs.mpvAnime4k = it } }
+    val mpvUpscale = remember(resetKey) { Pref(PlaybackPrefs.mpvUpscale) { PlaybackPrefs.mpvUpscale = it } }
+    val mpvCas = remember(resetKey) { Pref(PlaybackPrefs.mpvCas) { PlaybackPrefs.mpvCas = it } }
+    val mpvChroma = remember(resetKey) { Pref(PlaybackPrefs.mpvChroma) { PlaybackPrefs.mpvChroma = it } }
+    val mpvDebandLevel = remember(resetKey) { Pref(PlaybackPrefs.mpvDebandLevel) { PlaybackPrefs.mpvDebandLevel = it } }
+    val audioMode = remember(resetKey) { Pref(PlaybackPrefs.audioMode) { PlaybackPrefs.audioMode = it } }
+    val audioDialogue = remember(resetKey) { Pref(PlaybackPrefs.audioDialogue) { PlaybackPrefs.audioDialogue = it } }
+    val audioEqPreset = remember(resetKey) { Pref(PlaybackPrefs.audioEqPreset) { PlaybackPrefs.audioEqPreset = it } }
+    val audioEqGains = remember(resetKey) {
+        List(5) { band -> Pref(PlaybackPrefs.audioEqGain(band)) { PlaybackPrefs.setAudioEqGain(band, it) } }
+    }
     val mpvBrightness = remember(resetKey) { Pref(PlaybackPrefs.mpvBrightness) { PlaybackPrefs.mpvBrightness = it } }
     val mpvContrast = remember(resetKey) { Pref(PlaybackPrefs.mpvContrast) { PlaybackPrefs.mpvContrast = it } }
     val mpvSaturation = remember(resetKey) { Pref(PlaybackPrefs.mpvSaturation) { PlaybackPrefs.mpvSaturation = it } }
@@ -351,12 +359,13 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                         columns = 3,
                     )
                 }
-                SettingsSwitchRow(
-                    title = "去色带",
-                    subtitle = "减轻暗部和渐变区域的色带断层",
-                    checked = mpvDeband.value,
-                    onCheckedChange = mpvDeband::set,
-                )
+                SettingsBlock(title = "去色带", hint = "减轻暗部和渐变区域的色带断层；强档用 hdeband shader，低码率源效果明显、更吃 GPU") {
+                    SettingsChoices(
+                        listOf(0 to "关", 1 to "标准", 2 to "强"),
+                        mpvDebandLevel.value,
+                        { mpvDebandLevel.set(it) },
+                    )
+                }
                 SettingsSwitchRow(
                     title = "补帧插值",
                     subtitle = "把低帧率画面插值到屏幕刷新率，运动更顺滑",
@@ -369,13 +378,23 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                     checked = mpvTlsSkipVerify.value,
                     onCheckedChange = mpvTlsSkipVerify::set,
                 )
-                SettingsBlock(title = "Anime4K 超分", hint = "低清/动漫源实时超分（bloc97/Anime4K，MIT）；快速省电、均衡画质更好，都吃 GPU，掉帧发热就关") {
+                SettingsBlock(title = "超分模式", hint = "SGSR 真人省电、ArtCNN 真人画质、Anime4K 动漫；低清源放大时生效，都吃 GPU，掉帧发热就关") {
                     SettingsChoices(
-                        listOf(0 to "关", 1 to "快速", 2 to "均衡"),
-                        mpvAnime4k.value,
-                        { mpvAnime4k.set(it) },
+                        listOf(0 to "关", 1 to "SGSR", 2 to "ArtCNN", 3 to "Anime4K 快速", 4 to "Anime4K 均衡"),
+                        mpvUpscale.value,
+                        { mpvUpscale.set(it) },
+                        columns = 3,
                     )
                 }
+                SettingsBlock(title = "CAS 锐化", hint = "对比度自适应锐化，0 关；原生分辨率也能锐，过高会放大压缩噪声") {
+                    SettingsSlider("强度", "${mpvCas.value}", mpvCas.value.toFloat(), { mpvCas.set(it.toInt()) }, range = 0f..100f)
+                }
+                SettingsSwitchRow(
+                    title = "色度增强",
+                    subtitle = "KrigBilateral 色度升采样，红字和色边更干净",
+                    checked = mpvChroma.value,
+                    onCheckedChange = mpvChroma::set,
+                )
                 SettingsBlock(title = "画面调节", hint = "0 为原样；下次起播生效") {
                     Column {
                         SettingsSlider("亮度", "${mpvBrightness.value}", mpvBrightness.value.toFloat(), { mpvBrightness.set(it.toInt()) }, range = -100f..100f)
@@ -411,6 +430,44 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                         { mpvCache.set(it) },
                         columns = 4,
                     )
+                }
+            }
+        }
+
+        SettingsGroup(
+            "音效增强",
+            footer = "EXO 内核全功能（自研 DSP）；MPV 内核因 libmpv 滤镜被构建裁剪，仅对白增强 downmix 生效。改动下次起播生效，默认全关。",
+        ) {
+            SettingsBlock(title = "响度模式", hint = "夜间对白压爆点抬对白；响度归一让不同源音量一致（慢速调整）") {
+                SettingsChoices(
+                    listOf(0 to "关", 1 to "夜间对白", 2 to "响度归一"),
+                    audioMode.value,
+                    { audioMode.set(it) },
+                )
+            }
+            SettingsSwitchRow(
+                title = "对白增强",
+                subtitle = "5.1 等多声道 downmix 时抬高中置对白，手机外放/耳机更听清",
+                checked = audioDialogue.value,
+                onCheckedChange = audioDialogue::set,
+            )
+            SettingsBlock(title = "均衡器 EQ", hint = "预设或自定义五段增益（dB）", divider = audioEqPreset.value != 4) {
+                SettingsChoices(
+                    listOf(0 to "关", 1 to "低音", 2 to "人声", 3 to "明亮", 4 to "自定义"),
+                    audioEqPreset.value,
+                    { audioEqPreset.set(it) },
+                    columns = 3,
+                )
+            }
+            if (audioEqPreset.value == 4) {
+                SettingsBlock(title = "自定义 EQ", hint = "60 / 230 / 910 / 3600 / 14000 Hz", divider = false) {
+                    Column {
+                        listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz").forEachIndexed { band, label ->
+                            SettingsSlider(label, "${audioEqGains[band].value}dB",
+                                audioEqGains[band].value.toFloat(),
+                                { audioEqGains[band].set(it.toInt()) }, range = -12f..12f)
+                        }
+                    }
                 }
             }
         }

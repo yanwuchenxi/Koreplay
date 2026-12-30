@@ -131,7 +131,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                     .build();
         }
         if (mRenderersFactory == null) {
-            mRenderersFactory = new DefaultRenderersFactory(mAppContext)
+            mRenderersFactory = new AudioEnhanceRenderersFactory(mAppContext)
                     .setEnableDecoderFallback(true)
                     // Keep MediaCodec first, as in FongMi/TV. Decoder extensions remain available
                     // when explicitly selected or when the platform renderer cannot handle a track.

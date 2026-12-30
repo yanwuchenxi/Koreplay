@@ -44,6 +44,9 @@ public class MpvPlayer extends AbstractPlayer
     private int mVideoWidth;
     private int mVideoHeight;
     private boolean mLavfOptionsApplied;
+    // 用户选的渲染器（gpu/gpu-next）；attachSurface 恢复 vo 时必须用它，
+    // 此前写死 gpu，用户选 gpu-next 会被 attach 写回（HDR/libplacebo 不生效）
+    private String mVo = "gpu";
     // 起播/缓冲计时（真机与 EXO 对比用，日志见 MPV 起播/缓冲行）
     private volatile long mLoadStartElapsedMs;
     private volatile long mBufferingStartElapsedMs;
@@ -119,7 +122,8 @@ public class MpvPlayer extends AbstractPlayer
         // 优先级：内置默认/设置 < 用户 mpv.conf < 运行时必需项（下）
         applyUserOptions();
         applyPictureOptions();
-        applyAnime4k();
+        applyShaderChain();
+        applyAudioEnhance();
         applyUserConf();
         // 必需项最后下发，mpv.conf 改不动：音频输出/窗口/keep-open（自动连播靠它）/
         // cache 与起播策略/TLS 系统CA/headers（起播时）/HLS lavf 放行
@@ -143,10 +147,12 @@ public class MpvPlayer extends AbstractPlayer
      */
     private void applyUserOptions() {
         int renderer = prefInt("mobile_mpv_renderer", 0);
-        int rcVo = mMpv.setOptionString("vo", renderer == 1 ? "gpu-next" : "gpu");
+        mVo = renderer == 1 ? "gpu-next" : "gpu";
+        int rcVo = mMpv.setOptionString("vo", mVo);
         if (rcVo < 0 && renderer == 1) {
             PlaybackEventLog.log("MPV gpu-next 不可用 rc=" + rcVo + "，回退 gpu");
-            mMpv.setOptionString("vo", "gpu");
+            mVo = "gpu";
+            mMpv.setOptionString("vo", mVo);
         }
         mMpv.setOptionString("gpu-context", "android");
 
@@ -172,7 +178,9 @@ public class MpvPlayer extends AbstractPlayer
             mMpv.setOptionString("cscale", scale);
         }
 
-        mMpv.setOptionString("deband", prefBool("mobile_mpv_deband", false) ? "yes" : "no");
+        // 去色带档位：0 关 / 1 标准（内置）/ 2 强（hdeband shader，内置须关，见 shader 头）
+        int debandLevel = debandLevel();
+        mMpv.setOptionString("deband", debandLevel == 1 ? "yes" : "no");
 
         boolean interpolation = prefBool("mobile_mpv_interpolation", false);
         mMpv.setOptionString("interpolation", interpolation ? "yes" : "no");
@@ -206,7 +214,7 @@ public class MpvPlayer extends AbstractPlayer
         mMpv.setOptionString("cache-pause-wait", pauseWait);
         PlaybackEventLog.log("MPV 设置 renderer=" + renderer + " hwdec=" + hwdec
                 + " scale=" + (scale == null ? "default" : scale)
-                + " deband=" + prefBool("mobile_mpv_deband", false)
+                + " debandLevel=" + debandLevel
                 + " interpolation=" + interpolation + " cacheMiB=" + cacheMiB
                 + " cacheSecs=" + cacheSecs + " pauseWait=" + pauseWait
                 + " bufferMode=" + bufferMode);
@@ -223,43 +231,117 @@ public class MpvPlayer extends AbstractPlayer
         }
     }
 
+    /** 去色带档位（新键优先，旧开关迁移：开=标准） */
+    private int debandLevel() {
+        int stored = prefInt("mobile_mpv_deband_level", -1);
+        if (stored >= 0) return Math.max(0, Math.min(2, stored));
+        return prefBool("mobile_mpv_deband", false) ? 1 : 0;
+    }
+
+    /** 超分模式（新键优先，旧 Anime4K 档位迁移：快速=3，均衡=4） */
+    private int upscaleMode() {
+        int stored = prefInt("mobile_mpv_upscale", -1);
+        if (stored >= 0) return Math.max(0, Math.min(4, stored));
+        int anime = prefInt("mobile_mpv_anime4k", 0);
+        return anime == 1 ? 3 : anime == 2 ? 4 : 0;
+    }
+
     /**
-     * Anime4K 超分（bloc97/Anime4K v4.0.1，MIT，许可在 shader 文件头）。
-     * 快速=S 级链，均衡=M 级链（Mode A Fast 形态）；shader 从 assets 解到 filesDir。
-     * 仅 gpu/gpu-next 渲染器有效；下发失败清链回退普通渲染，日志可见。
+     * 画质 shader 链（顺序：hdeband 强去色带 → KrigBilateral 色度 → 超分 → CAS 锐化）。
+     * 超分单选：1 SGSR（Qualcomm BSD-3，真人省电）/ 2 ArtCNN C4F16_DS（MIT，真人画质）/
+     * 3 Anime4K 快速 S / 4 Anime4K 均衡 M（bloc97 MIT）。CAS（AMD MIT）强度滑杆，
+     * KrigBilateral（Shiandow LGPL-3）色度开关，hdeband（an3223 LGPL-2.1+）强去色带档。
+     * 许可头保留在各 shader 文件内。shader 从 assets 解到 filesDir（按长度校验更新），
+     * 仅 gpu/gpu-next 有效；下发失败清链回退普通渲染，日志可见。
      */
-    private void applyAnime4k() {
-        int level = prefInt("mobile_mpv_anime4k", 0);
-        if (level <= 0) return;
-        String grade = level >= 2 ? "M" : "S";
-        String[] chain = {"Anime4K_Clamp_Highlights.glsl",
-                "Anime4K_Restore_CNN_" + grade + ".glsl",
-                "Anime4K_Upscale_CNN_x2_" + grade + ".glsl",
-                "Anime4K_AutoDownscalePre_x2.glsl",
-                "Anime4K_AutoDownscalePre_x4.glsl",
-                "Anime4K_Upscale_CNN_x2_S.glsl"};
+    private void applyShaderChain() {
+        int upscale = upscaleMode();
+        int cas = Math.max(0, Math.min(100, prefInt("mobile_mpv_cas", 0)));
+        boolean chroma = prefBool("mobile_mpv_chroma", false);
+        boolean strongDeband = debandLevel() == 2;
+        if (upscale == 0 && cas == 0 && !chroma && !strongDeband) return;
+        java.util.List<String[]> chain = new java.util.ArrayList<>(); // {assetDir, file}
+        if (strongDeband) chain.add(new String[]{"shaders", "hdeband.glsl"});
+        if (chroma) chain.add(new String[]{"shaders", "KrigBilateral.glsl"});
+        switch (upscale) {
+            case 1: chain.add(new String[]{"shaders", "SGSR.glsl"}); break;
+            case 2: chain.add(new String[]{"shaders", "ArtCNN_C4F16_DS.glsl"}); break;
+            case 3: case 4: {
+                String grade = upscale == 4 ? "M" : "S";
+                String[] anime = {"Anime4K_Clamp_Highlights.glsl",
+                        "Anime4K_Restore_CNN_" + grade + ".glsl",
+                        "Anime4K_Upscale_CNN_x2_" + grade + ".glsl",
+                        "Anime4K_AutoDownscalePre_x2.glsl",
+                        "Anime4K_AutoDownscalePre_x4.glsl",
+                        "Anime4K_Upscale_CNN_x2_S.glsl"};
+                for (String name : anime) chain.add(new String[]{"anime4k", name});
+                break;
+            }
+            default: break;
+        }
+        if (cas > 0) chain.add(new String[]{"shaders", "CAS.glsl"});
         try {
-            java.io.File dir = new java.io.File(mAppContext.getFilesDir(), "anime4k");
-            if (!dir.exists()) dir.mkdirs();
             StringBuilder sb = new StringBuilder();
-            for (String name : chain) {
-                java.io.File out = new java.io.File(dir, name);
-                if (!out.isFile() || out.length() == 0) {
-                    try (java.io.InputStream in = mAppContext.getAssets().open("anime4k/" + name);
-                         java.io.OutputStream os = new java.io.FileOutputStream(out)) {
-                        byte[] buf = new byte[16384]; int n;
-                        while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
-                    }
-                }
+            for (String[] e : chain) {
+                java.io.File out = extractShader(e[0], e[1]);
                 if (sb.length() > 0) sb.append(':');
                 sb.append(out.getAbsolutePath());
             }
+            if (cas > 0) {
+                int rcOpt = mMpv.setOptionString("glsl-shader-opts",
+                        "Sharpness=" + String.format(java.util.Locale.US, "%.2f", cas / 100.0));
+                PlaybackEventLog.log("MPV CAS Sharpness=" + cas + " rc=" + rcOpt);
+            }
             int rc = mMpv.setOptionString("glsl-shaders", sb.toString());
-            PlaybackEventLog.log("MPV Anime4K level=" + level + " grade=" + grade + " rc=" + rc);
+            PlaybackEventLog.log("MPV shader链 upscale=" + upscale + " cas=" + cas
+                    + " chroma=" + chroma + " strongDeband=" + strongDeband
+                    + " files=" + chain.size() + " rc=" + rc);
             if (rc < 0) mMpv.setOptionString("glsl-shaders", "");
         } catch (Throwable error) {
-            PlaybackEventLog.log("MPV Anime4K 下发失败，回退普通渲染: " + error);
+            PlaybackEventLog.log("MPV shader链下发失败，回退普通渲染: " + error);
             try { mMpv.setOptionString("glsl-shaders", ""); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** asset shader 解到 filesDir/shaders-v1，长度与 asset 不符时重写（防旧版残留）。 */
+    private java.io.File extractShader(String assetDir, String name) throws java.io.IOException {
+        java.io.File dir = new java.io.File(mAppContext.getFilesDir(), "shaders-v1");
+        if (!dir.exists()) dir.mkdirs();
+        java.io.File out = new java.io.File(dir, name);
+        long assetLen = -1;
+        try (android.content.res.AssetFileDescriptor fd =
+                     mAppContext.getAssets().openFd(assetDir + "/" + name)) {
+            assetLen = fd.getLength();
+        } catch (Throwable ignored) {
+        }
+        if (out.isFile() && assetLen > 0 && out.length() == assetLen) return out;
+        try (java.io.InputStream in = mAppContext.getAssets().open(assetDir + "/" + name);
+             java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+            byte[] buf = new byte[16384]; int n;
+            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+        }
+        return out;
+    }
+
+    /**
+     * 音效增强（MPV 侧）：探针确认 libmpv 1.5.1 的 libavfilter 被裁剪到仅
+     * abuffer/abuffersink/aresample，dynaudnorm/loudnorm/firequalizer 等 lavfi
+     * 滤镜不存在，af=lavfi 下发必失败。故夜间/响度/EQ 在 EXO 内核由 Media3
+     * DSP 处理器实现；MPV 只做原生对白 downmix（强制立体声+归一），其余记日志说明。
+     */
+    private void applyAudioEnhance() {
+        int mode = prefInt("mobile_audio_mode", 0);
+        boolean dialogue = prefBool("mobile_audio_dialogue", false);
+        int eq = prefInt("mobile_audio_eq_preset", 0);
+        if (mode == 0 && !dialogue && eq == 0) return;
+        if (dialogue) {
+            int rcCh = mMpv.setOptionString("audio-channels", "stereo");
+            int rcNorm = mMpv.setOptionString("audio-normalize-downmix", "yes");
+            PlaybackEventLog.log("MPV 对白增强 downmix stereo rc=" + rcCh + "/" + rcNorm);
+        }
+        if (mode != 0 || eq != 0) {
+            PlaybackEventLog.log("MPV 音效 mode=" + mode + " eq=" + eq
+                    + "：libmpv lavfi 滤镜被构建裁剪，MPV 内核不生效，EXO 内核生效");
         }
     }
 
@@ -666,7 +748,10 @@ public class MpvPlayer extends AbstractPlayer
         if (mMpv == null || surface == null || !surface.isValid()) return;
         try {
             mMpv.attachSurface(surface);
-            mMpv.setPropertyString("vo", "gpu");
+            // 恢复用户选的渲染器（此前写死 gpu，gpu-next 被写回）
+            mMpv.setPropertyString("vo", mVo);
+            PlaybackEventLog.log("MPV attachSurface vo=" + mVo
+                    + " actual=" + mMpv.getPropertyString("vo"));
         } catch (Throwable error) {
             PlaybackEventLog.log("MPV attachSurface 失败: " + error);
         }
