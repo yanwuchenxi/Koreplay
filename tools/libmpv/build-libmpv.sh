@@ -70,16 +70,27 @@ fi
 
 echo "==> [3/6] 下载依赖源码并锁定版本"
 IN_CI=1 ./include/download-deps.sh
-pin() { # pin <dir> <tag>
+pin() { # pin <dir> <tag> <url>
+	if [ ! -d "deps/$1/.git" ]; then
+		mkdir -p "deps/$1"
+		git -C "deps/$1" init -q
+		git -C "deps/$1" remote add origin "$3" 2>/dev/null || git -C "deps/$1" remote set-url origin "$3"
+	fi
 	git -C "deps/$1" fetch -q --depth 1 origin "refs/tags/$2" 2>/dev/null || git -C "deps/$1" fetch -q origin --tags
-	git -C "deps/$1" checkout -q "$2"
+	git -C "deps/$1" checkout -q -f "$2"
 	echo "pin $1 -> $2 ($(git -C "deps/$1" rev-parse --short HEAD))"
 }
-pin mpv v0.42.0
-pin libplacebo v7.387.0
-git -C deps/libplacebo submodule update -q --init --recursive || true
-pin libass 0.17.5
-pin dav1d 1.5.3
+pin mpv v0.42.0 https://github.com/mpv-player/mpv.git
+pin libplacebo v7.387.0 https://github.com/haasn/libplacebo.git
+git -C deps/libplacebo submodule update -q --init 3rdparty/Vulkan-Headers 3rdparty/glad 3rdparty/jinja 3rdparty/markupsafe 3rdparty/fast_float || true
+if [ ! -f deps/libplacebo/3rdparty/Vulkan-Headers/include/vulkan/vulkan_core.h ]; then
+	rm -rf deps/libplacebo/3rdparty/Vulkan-Headers
+	git clone -q --depth 1 -b v1.4.328 https://github.com/KhronosGroup/Vulkan-Headers.git \
+		deps/libplacebo/3rdparty/Vulkan-Headers
+fi
+echo "Vulkan-Headers: $(ls deps/libplacebo/3rdparty/Vulkan-Headers/include/vulkan/vulkan_core.h)"
+pin libass 0.17.5 https://github.com/libass/libass.git
+pin dav1d 1.5.3 https://github.com/videolan/dav1d.git
 # ffmpeg 已由 IN_CI=1 锁定 n9.1
 echo "ffmpeg: $(git -C deps/ffmpeg describe --tags 2>/dev/null || git -C deps/ffmpeg rev-parse --short HEAD)"
 
@@ -177,8 +188,14 @@ vulkan_opt=disabled
 glslang_opt=disabled
 if [ "${YANPLAY_VULKAN:-1}" == "1" ]; then vulkan_opt=enabled; glslang_opt=enabled; fi
 rm -rf $build
+# glslang 靠 cxx.find_library('SPIRV', dirs=vulkan-sdk/lib) 找，头文件靠
+# 编译器 include 路径：显式给 prefix，否则 Vulkan 构建必失败回退 GLES
+export CFLAGS="-I$prefix_dir/include"
+export CXXFLAGS="-I$prefix_dir/include"
+export LDFLAGS="-L$prefix_dir/lib"
 meson setup $build --cross-file "$prefix_dir"/crossfile.txt \
-	-Dvulkan=$vulkan_opt -Dglslang=$glslang_opt -Ddemos=false
+	-Dvulkan=$vulkan_opt -Dglslang=$glslang_opt -Ddemos=false \
+	-Dvulkan-sdk="$prefix_dir"
 ninja -C $build -j$cores
 DESTDIR="$prefix_dir" ninja -C $build install
 ${SED:-sed} '/^Libs:/ s|$| -lc++|' "$prefix_dir/lib/pkgconfig/libplacebo.pc" -i
@@ -248,7 +265,7 @@ collect() {
 	# 先落临时文件再 grep（release 实测踩过，standalone 侥幸通过）
 	strings "$dest/libavfilter.so" > "$dest/.avfilter-strings.txt"
 	for filter in dynaudnorm loudnorm firequalizer sofalizer stereowiden \
-			acompressor aequalizer bass treble pan; do
+			acompressor equalizer bass treble pan; do
 		if ! grep -qx "$filter" "$dest/.avfilter-strings.txt"; then
 			echo "!!! libavfilter 缺滤镜 $filter（$abi）" >&2
 			exit 1

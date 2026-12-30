@@ -31,15 +31,6 @@ jobs:
           sudo apt-get install -y -qq autoconf pkgconf libtool ninja-build \
             gperf nasm patchelf cmake
           sudo pip3 install --break-system-packages 'meson<1.13.0'
-      - name: Cache native prefix and dep build dirs
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/libmpv-work/mpv-android/buildscripts/prefix
-            build/libmpv-work/mpv-android/buildscripts/deps/*/_build*
-          key: libmpv-prefix-${{ hashFiles('tools/libmpv/build-libmpv.sh') }}
-          restore-keys: |
-            libmpv-prefix-
       - name: Build libmpv (arm64 + armv7)
         run: |
           chmod +x tools/libmpv/build-libmpv.sh
