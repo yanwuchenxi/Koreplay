@@ -160,8 +160,8 @@ if [ -d "$prefix_dir/lib64" ]; then cp -a "$prefix_dir/lib64/." "$prefix_dir/lib
 # Vulkan 头文件直接铺进 prefix（header-only）
 cp -r ../vulkan-headers/include/vulkan "$prefix_dir/include/"
 cp -r ../vulkan-headers/include/vk_video "$prefix_dir/include/" 2>/dev/null || true
-# vulkan.pc：只给头文件（Libs 不链 -lvulkan，API23 sysroot 无此库；
-# libplacebo/mpv 运行时 dlopen libvulkan.so，vk-proc-addr 关）
+# vulkan.pc：只给头文件（-lvulkan 由 libplacebo.sh 经 libplacebo.pc
+# 链入，stub 取 NDK sysroot API24 目录；见 libplacebo.sh 注释）
 mkdir -p "$prefix_dir/lib/pkgconfig"
 cat > "$prefix_dir/lib/pkgconfig/vulkan.pc" <<'PC'
 prefix=/usr/local
@@ -230,12 +230,28 @@ src = src.replace("prefix = '/usr/local'\n", "prefix = '/usr/local'\n" + extra)
 open(prefix + '/crossfile-placebo.txt', 'w').write(src)
 PYEOF
 export LIBRARY_PATH="$prefix_dir/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+# vk-proc-addr 必须开：关时 libplacebo 直调 vkEnumeratePhysicalDevices/
+# vkGetPhysicalDeviceProperties2/QueueFamilyProperties2 等符号，mpv 的
+# androidvk 上下文也直调 vkCreateAndroidSurfaceKHR；不链 libvulkan.so
+# 时这些符号未定义，BIND_NOW 加载 libmpv.so 直接 UnsatisfiedLinkError
+# （1.0.15 真机实测）。开后 placebo 只直链 vkGetInstanceProcAddr，
+# 其余走 proc addr；再把 NDK sysroot 的 libvulkan.so stub（API24+，
+# minSdk 26 可用）铺进 prefix 并经 libplacebo.pc 链入 libmpv，
+# DT_NEEDED 带上 libvulkan.so，运行时由系统 loader 提供符号。
+vk_proc_opt=disabled
+extra_libs="-lc++"
+if [ "$vulkan_opt" == "enabled" ]; then
+	vk_proc_opt=enabled
+	toolchain=$(echo "$ANDROID_NDK_ROOT"/toolchains/llvm/prebuilt/*)
+	cp "$toolchain/sysroot/usr/lib/$ndk_triple/24/libvulkan.so" "$prefix_dir/lib/"
+	extra_libs="-lc++ -lvulkan"
+fi
 meson setup $build --cross-file "$prefix_dir"/crossfile-placebo.txt \
 	-Dvulkan=$vulkan_opt -Dglslang=$glslang_opt -Ddemos=false \
-	-Dvk-proc-addr=disabled -Dvulkan-sdk="$prefix_dir"
+	-Dvk-proc-addr=$vk_proc_opt -Dvulkan-sdk="$prefix_dir"
 ninja -C $build -j$cores
 DESTDIR="$prefix_dir" ninja -C $build install
-${SED:-sed} '/^Libs:/ s|$| -lc++|' "$prefix_dir/lib/pkgconfig/libplacebo.pc" -i
+${SED:-sed} "/^Libs:/ s|\$| $extra_libs|" "$prefix_dir/lib/pkgconfig/libplacebo.pc" -i
 EOS
 chmod +x scripts/libplacebo.sh
 
@@ -322,6 +338,17 @@ collect() {
 		echo "vulkan_$abi=absent" >> "$OUT_DIR/BUILD-INFO.txt"
 	fi
 	rm -f "$dest/.mpv-strings.txt"
+	# Vulkan 符号探针：libmpv 未定义 vk* 符号必须有 DT_NEEDED libvulkan.so
+	# 兜底，否则 BIND_NOW 加载即 UnsatisfiedLinkError（1.0.15 真机实测）
+	NM="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+	"$NM" -D --undefined-only "$dest/libmpv.so" > "$dest/.mpv-undef.txt" || true
+	vk_undef=$(grep -cE ' vk[A-Z]' "$dest/.mpv-undef.txt" || true)
+	rm -f "$dest/.mpv-undef.txt"
+	echo "vk_undef_$abi=$vk_undef" >> "$OUT_DIR/BUILD-INFO.txt"
+	if [ "$vk_undef" -gt 0 ] && ! "$READELF" -d "$dest/libmpv.so" | grep -q 'libvulkan\.so'; then
+		echo "!!! libmpv 有 $vk_undef 个未定义 vk 符号但未链 libvulkan.so（$abi）" >&2
+		exit 1
+	fi
 	"$READELF" -d "$dest/libmpv.so" | grep -E 'NEEDED|SONAME' || true
 	echo "collect 完成 $abi"
 }
