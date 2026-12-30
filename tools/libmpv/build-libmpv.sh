@@ -201,13 +201,19 @@ rm -rf $build
 # glslang 靠 cxx.find_library('SPIRV', dirs=vulkan-sdk/lib) 找，头文件靠
 # 编译器 include 路径：显式给 prefix，否则 Vulkan 构建必失败回退 GLES
 # cross 编译 meson 不吃 CFLAGS 环境变量，把 prefix include/lib 写进 crossfile 副本
-cp "$prefix_dir/crossfile.txt" "$prefix_dir/crossfile-placebo.txt"
-cat >> "$prefix_dir/crossfile-placebo.txt" <<EOF
-c_args = ['-I$prefix_dir/include']
-cpp_args = ['-I$prefix_dir/include']
-c_link_args = ['-L$prefix_dir/lib']
-cpp_link_args = ['-L$prefix_dir/lib']
-EOF
+# c_args 等必须在 [built-in options] 段内（追加到文件尾会落进
+# [host_machine] 段，meson 直接 AssertionError，实测踩过）
+python3 - "$prefix_dir" <<'PYEOF'
+import sys
+prefix = sys.argv[1]
+src = open(prefix + '/crossfile.txt').read()
+extra = ("c_args = ['-I%s/include']\n"
+         "cpp_args = ['-I%s/include']\n"
+         "c_link_args = ['-L%s/lib']\n"
+         "cpp_link_args = ['-L%s/lib']\n") % (prefix, prefix, prefix, prefix)
+src = src.replace("prefix = '/usr/local'\n", "prefix = '/usr/local'\n" + extra)
+open(prefix + '/crossfile-placebo.txt', 'w').write(src)
+PYEOF
 meson setup $build --cross-file "$prefix_dir"/crossfile-placebo.txt \
 	-Dvulkan=$vulkan_opt -Dglslang=$glslang_opt -Ddemos=false \
 	-Dvk-proc-addr=disabled -Dvulkan-sdk="$prefix_dir"
