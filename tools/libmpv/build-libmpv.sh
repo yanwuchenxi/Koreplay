@@ -142,7 +142,10 @@ cmake -S . -B _build$ndk_suffix \
 	-DCMAKE_INSTALL_PREFIX="$prefix_dir" -DCMAKE_INSTALL_LIBDIR=lib
 cmake --build _build$ndk_suffix -j$cores
 cmake --install _build$ndk_suffix
-echo "glslang libs: $(ls "$prefix_dir/lib" | grep -iE 'glslang|spirv|machine|osdep|generic|ogl' | tr '\n' ' ')"
+echo "!!! glslang libs lib: $(ls "$prefix_dir/lib" 2>/dev/null | grep -iE 'glslang|spirv|machine|osdep|generic|ogl' | tr '\n' ' ')"
+echo "!!! glslang libs lib64: $(ls "$prefix_dir/lib64" 2>/dev/null | grep -iE 'glslang|spirv|machine|osdep|generic|ogl' | tr '\n' ' ')"
+# 若装到 lib64，搬回 lib（meson find_library 只看 vulkan-sdk/lib）
+if [ -d "$prefix_dir/lib64" ]; then cp -a "$prefix_dir/lib64/." "$prefix_dir/lib/" 2>/dev/null || true; fi
 # Vulkan 头文件直接铺进 prefix（header-only）
 cp -r ../vulkan-headers/include/vulkan "$prefix_dir/include/"
 cp -r ../vulkan-headers/include/vk_video "$prefix_dir/include/" 2>/dev/null || true
