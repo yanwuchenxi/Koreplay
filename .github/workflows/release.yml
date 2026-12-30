@@ -246,7 +246,8 @@ jobs:
           rc=$?
           tail -n 30 "$RUNNER_TEMP/libmpv-build.log"
           if [ $rc -ne 0 ]; then
-            tail -n 20 "$RUNNER_TEMP/libmpv-build.log" | while IFS= read -r line; do
+            { grep -E '!!!|FAILED|Error' "$RUNNER_TEMP/libmpv-build.log" | tail -n 3; \
+              tail -n 7 "$RUNNER_TEMP/libmpv-build.log"; } | while IFS= read -r line; do
               echo "::error::libmpv: $line"
             done
             exit $rc

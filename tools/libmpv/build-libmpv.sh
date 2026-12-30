@@ -21,6 +21,7 @@
 # 环境：ubuntu + JDK + Android SDK（ANDROID_HOME，含 sdkmanager）。
 # 本地与 GitHub Actions 共用；Actions 里结果按本目录哈希缓存。
 set -euo pipefail
+trap 'echo "!!! build-libmpv 失败 line=$LINENO cmd=$BASH_COMMAND" >&2' ERR
 
 OUT_DIR="${OUT_DIR:-$PWD/build/libmpv-out}"
 WORK_DIR="${WORK_DIR:-$PWD/build/libmpv-work}"
@@ -258,6 +259,7 @@ collect() {
 	fi
 	rm -f "$dest/.mpv-strings.txt"
 	"$READELF" -d "$dest/libmpv.so" | grep -E 'NEEDED|SONAME' || true
+	echo "collect 完成 $abi"
 }
 collect arm64 arm64-v8a aarch64-linux-android
 collect armv7l armeabi-v7a arm-linux-androideabi
