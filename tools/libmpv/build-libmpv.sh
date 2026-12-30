@@ -145,6 +145,16 @@ cmake --install _build$ndk_suffix
 # Vulkan 头文件直接铺进 prefix（header-only）
 cp -r ../vulkan-headers/include/vulkan "$prefix_dir/include/"
 cp -r ../vulkan-headers/include/vk_video "$prefix_dir/include/" 2>/dev/null || true
+# vulkan.pc：只给头文件（Libs 不链 -lvulkan，API23 sysroot 无此库；
+# libplacebo/mpv 运行时 dlopen libvulkan.so，vk-proc-addr 关）
+mkdir -p "$prefix_dir/lib/pkgconfig"
+cat > "$prefix_dir/lib/pkgconfig/vulkan.pc" <<'PC'
+prefix=/usr/local
+Name: vulkan
+Description: Vulkan headers (loader dlopened at runtime)
+Version: 1.4.328
+Cflags: -I${prefix}/include
+PC
 EOS
 chmod +x scripts/soxr.sh scripts/libmysofa.sh scripts/glslang.sh
 
@@ -190,12 +200,17 @@ if [ "${YANPLAY_VULKAN:-1}" == "1" ]; then vulkan_opt=enabled; glslang_opt=enabl
 rm -rf $build
 # glslang 靠 cxx.find_library('SPIRV', dirs=vulkan-sdk/lib) 找，头文件靠
 # 编译器 include 路径：显式给 prefix，否则 Vulkan 构建必失败回退 GLES
-export CFLAGS="-I$prefix_dir/include"
-export CXXFLAGS="-I$prefix_dir/include"
-export LDFLAGS="-L$prefix_dir/lib"
-meson setup $build --cross-file "$prefix_dir"/crossfile.txt \
+# cross 编译 meson 不吃 CFLAGS 环境变量，把 prefix include/lib 写进 crossfile 副本
+cp "$prefix_dir/crossfile.txt" "$prefix_dir/crossfile-placebo.txt"
+cat >> "$prefix_dir/crossfile-placebo.txt" <<EOF
+c_args = ['-I$prefix_dir/include']
+cpp_args = ['-I$prefix_dir/include']
+c_link_args = ['-L$prefix_dir/lib']
+cpp_link_args = ['-L$prefix_dir/lib']
+EOF
+meson setup $build --cross-file "$prefix_dir"/crossfile-placebo.txt \
 	-Dvulkan=$vulkan_opt -Dglslang=$glslang_opt -Ddemos=false \
-	-Dvulkan-sdk="$prefix_dir"
+	-Dvk-proc-addr=disabled -Dvulkan-sdk="$prefix_dir"
 ninja -C $build -j$cores
 DESTDIR="$prefix_dir" ninja -C $build install
 ${SED:-sed} '/^Libs:/ s|$| -lc++|' "$prefix_dir/lib/pkgconfig/libplacebo.pc" -i
@@ -211,6 +226,11 @@ build_arch() {
 	ANDROID_ABI="$abi" ./buildall.sh --arch "$arch" mpv || {
 		if [ "${YANPLAY_VULKAN:-1}" == "1" ]; then
 			echo "!!! Vulkan 构建失败，回退 GLES 重编 libplacebo+mpv（$arch）" >&2
+			for log in "deps/libplacebo/_build_$arch/meson-logs/meson-log.txt" \
+					"deps/mpv/_build_$arch/meson-logs/meson-log.txt"; do
+				[ -f "$log" ] && grep -iE 'error|not found|FAILED' "$log" | tail -n 5 | \
+					sed 's/^/!!! vkdiag: /' >&2 || true
+			done
 			echo "vulkan_fallback_$arch=1" >> "$OUT_DIR/BUILD-INFO.txt"
 			# 清掉 libplacebo/mpv 构建目录与 prefix 产物后以 GLES 重编
 			rm -rf "deps/libplacebo/_build_$arch" "deps/mpv/_build_$arch"
@@ -263,7 +283,7 @@ collect() {
 	# 滤镜探针：音效滤镜必须在 libavfilter 里，缺一个就失败（这正是自编译的目的）
 	# 注意 pipefail + grep -q 早退会让 strings 吃 SIGPIPE 误判缺失，
 	# 先落临时文件再 grep（release 实测踩过，standalone 侥幸通过）
-	strings "$dest/libavfilter.so" > "$dest/.avfilter-strings.txt"
+	strings -n 3 "$dest/libavfilter.so" > "$dest/.avfilter-strings.txt"
 	for filter in dynaudnorm loudnorm firequalizer sofalizer stereowiden \
 			acompressor equalizer bass treble pan; do
 		if ! grep -qx "$filter" "$dest/.avfilter-strings.txt"; then
