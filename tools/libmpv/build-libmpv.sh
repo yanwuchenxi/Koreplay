@@ -142,6 +142,7 @@ cmake -S . -B _build$ndk_suffix \
 	-DCMAKE_INSTALL_PREFIX="$prefix_dir" -DCMAKE_INSTALL_LIBDIR=lib
 cmake --build _build$ndk_suffix -j$cores
 cmake --install _build$ndk_suffix
+echo "glslang libs: $(ls "$prefix_dir/lib" | grep -iE 'glslang|spirv|machine|osdep|generic|ogl' | tr '\n' ' ')"
 # Vulkan 头文件直接铺进 prefix（header-only）
 cp -r ../vulkan-headers/include/vulkan "$prefix_dir/include/"
 cp -r ../vulkan-headers/include/vk_video "$prefix_dir/include/" 2>/dev/null || true
@@ -214,6 +215,7 @@ extra = ("c_args = ['-I%s/include']\n"
 src = src.replace("prefix = '/usr/local'\n", "prefix = '/usr/local'\n" + extra)
 open(prefix + '/crossfile-placebo.txt', 'w').write(src)
 PYEOF
+export LIBRARY_PATH="$prefix_dir/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 meson setup $build --cross-file "$prefix_dir"/crossfile-placebo.txt \
 	-Dvulkan=$vulkan_opt -Dglslang=$glslang_opt -Ddemos=false \
 	-Dvk-proc-addr=disabled -Dvulkan-sdk="$prefix_dir"
