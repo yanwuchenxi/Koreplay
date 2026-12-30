@@ -234,11 +234,23 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq autoconf pkgconf libtool ninja-build \
             gperf nasm patchelf cmake
-          sudo pip3 install --break-system-packages 'meson<1.13.0'
+          # meson 必须装进当前 PATH 的 python3（setup-python 3.10），
+          # sudo pip3 装到系统 python 会让 meson 入口找不到 mesonbuild
+          python3 -m pip install --disable-pip-version-check 'meson<1.13.0'
+          meson --version
           chmod +x tools/libmpv/build-libmpv.sh
+          set +e
           OUT_DIR="$GITHUB_WORKSPACE/build/libmpv-out" \
           WORK_DIR="$GITHUB_WORKSPACE/build/libmpv-work" \
-            bash tools/libmpv/build-libmpv.sh 2>&1 | tee "$RUNNER_TEMP/libmpv-build.log"
+            bash tools/libmpv/build-libmpv.sh > "$RUNNER_TEMP/libmpv-build.log" 2>&1
+          rc=$?
+          tail -n 30 "$RUNNER_TEMP/libmpv-build.log"
+          if [ $rc -ne 0 ]; then
+            tail -n 20 "$RUNNER_TEMP/libmpv-build.log" | while IFS= read -r line; do
+              echo "::error::libmpv: $line"
+            done
+            exit $rc
+          fi
       - name: Export self-built libmpv for Gradle
         run: |
           test -f build/libmpv-out/arm64-v8a/libmpv.so
