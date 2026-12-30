@@ -43,9 +43,19 @@ jobs:
       - name: Build libmpv (arm64 + armv7)
         run: |
           chmod +x tools/libmpv/build-libmpv.sh
+          set +e
           OUT_DIR="$GITHUB_WORKSPACE/build/libmpv-out" \
           WORK_DIR="$GITHUB_WORKSPACE/build/libmpv-work" \
-            bash tools/libmpv/build-libmpv.sh 2>&1 | tee "$RUNNER_TEMP/libmpv-build.log"
+            bash tools/libmpv/build-libmpv.sh > "$RUNNER_TEMP/libmpv-build.log" 2>&1
+          rc=$?
+          tail -n 30 "$RUNNER_TEMP/libmpv-build.log"
+          if [ $rc -ne 0 ]; then
+            { grep -E '!!!|FAILED|Error' "$RUNNER_TEMP/libmpv-build.log" | tail -n 3; \
+              tail -n 7 "$RUNNER_TEMP/libmpv-build.log"; } | while IFS= read -r line; do
+              echo "::error::libmpv: $line"
+            done
+            exit $rc
+          fi
           cat build/libmpv-out/BUILD-INFO.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
