@@ -45,12 +45,17 @@ NDK_DIR="$ANDROID_HOME/ndk/$NDK_VERSION"
 echo "NDK: $NDK_DIR"
 
 echo "==> [2/6] 拉取 mpv-android buildscripts（锁定 $MPV_ANDROID_COMMIT）"
+# 缓存恢复可能只有 prefix/_build 子目录而无 .git，clone 会因目录非空失败；
+# 原地 init+fetch 保留缓存内容
 if [ ! -d mpv-android/.git ]; then
-	git clone https://github.com/mpv-android/mpv-android.git mpv-android
+	mkdir -p mpv-android
+	git -C mpv-android init -q
+	git -C mpv-android remote add origin https://github.com/mpv-android/mpv-android.git 2>/dev/null || \
+		git -C mpv-android remote set-url origin https://github.com/mpv-android/mpv-android.git
 fi
 cd mpv-android
-git fetch -q origin "$MPV_ANDROID_COMMIT" || true
-git checkout -q "$MPV_ANDROID_COMMIT"
+git fetch -q origin "$MPV_ANDROID_COMMIT"
+git checkout -q -f "$MPV_ANDROID_COMMIT"
 cd buildscripts
 
 # SDK/NDK 软链到 buildscripts 期望的位置，免 download-sdk 全量下载
