@@ -59,6 +59,14 @@ public class MpvPlayer extends AbstractPlayer
     private int mAudioFxSessionId;
     private boolean mAudioFxSessionOptionOk;
     private boolean mAudioFxSkipLogged;
+    // GPU context 失败回退（真机：gpu-next+vulkan 初始化失败→Video:no video 黑屏，
+    // 音频照播不报错）。阶段：0 原配置 → 1 gpu-next+opengl → 2 gpu+opengl；
+    // 进程内记住失败，切集/重建不再重复试坏路径（重启进程才重试 vulkan）。
+    private static volatile boolean sForceOpenGl;
+    private static volatile boolean sForceGpuVo;
+    private volatile int mGpuFallbackStage;
+    private volatile boolean mGpuFallbackPending;
+    private volatile boolean mSuppressNextPrepared;
 
     public MpvPlayer(Context context) {
         mAppContext = context.getApplicationContext();
@@ -134,6 +142,12 @@ public class MpvPlayer extends AbstractPlayer
         applyShaderChain();
         applyAudioEnhance();
         applyUserConf();
+        if (sForceOpenGl) {
+            // 本进程已实证 GPU context 失败（如 mpv.conf 的 vulkan 在此设备建不起来），
+            // 覆盖 conf 强制 OpenGL，避免每集先黑屏再回退
+            int rcApi = mMpv.setOptionString("gpu-api", "opengl");
+            PlaybackEventLog.log("MPV gpu-api 强制 opengl（本进程曾 context 失败）rc=" + rcApi);
+        }
         // 必需项最后下发，mpv.conf 改不动：音频输出/窗口/keep-open（自动连播靠它）/
         // cache 与起播策略/TLS 系统CA/headers（起播时）/HLS lavf 放行
         applyAudioFxSessionOption();
@@ -157,7 +171,10 @@ public class MpvPlayer extends AbstractPlayer
      */
     private void applyUserOptions() {
         int renderer = prefInt("mobile_mpv_renderer", 0);
-        mVo = renderer == 1 ? "gpu-next" : "gpu";
+        mVo = renderer == 1 && !sForceGpuVo ? "gpu-next" : "gpu";
+        if (sForceGpuVo && renderer == 1) {
+            PlaybackEventLog.log("MPV vo 强制 gpu（本进程 gpu-next context 曾失败）");
+        }
         int rcVo = mMpv.setOptionString("vo", mVo);
         if (rcVo < 0 && renderer == 1) {
             PlaybackEventLog.log("MPV gpu-next 不可用 rc=" + rcVo + "，回退 gpu");
@@ -693,6 +710,9 @@ public class MpvPlayer extends AbstractPlayer
         mPrepared = false;
         mRenderingStarted = false;
         mCompletionFired = false;
+        mGpuFallbackStage = sForceGpuVo ? 2 : sForceOpenGl ? 1 : 0;
+        mGpuFallbackPending = false;
+        mSuppressNextPrepared = false;
         mLoadStartElapsedMs = android.os.SystemClock.elapsedRealtime();
         mBufferingCount = 0;
         mBufferingStartElapsedMs = 0;
@@ -990,6 +1010,74 @@ public class MpvPlayer extends AbstractPlayer
         if (clean.isEmpty()) return;
         if (clean.length() > 300) clean = clean.substring(0, 300) + "…";
         PlaybackEventLog.log("MPV日志[" + prefix + "/" + level + "] " + clean);
+        if (clean.contains("Failed initializing any suitable GPU context")
+                || clean.contains("Error opening/initializing the selected video_out")) {
+            scheduleGpuFallback(clean);
+        }
+    }
+
+    /**
+     * GPU context/VO 初始化失败自动回退：mpv 此时只丢视频轨（Video:no video），
+     * 音频继续、宿主收不到错误，表现为黑屏有声。切 opengl（再失败切 gpu vo）
+     * 后按当前位置重载同一文件恢复视频轨；两行失败日志只触发一次。
+     */
+    private void scheduleGpuFallback(String reason) {
+        if (mGpuFallbackPending || mMpv == null || mPath == null) return;
+        if (mGpuFallbackStage >= 2) {
+            PlaybackEventLog.log("MPV GPU 回退已到 gpu+opengl 仍失败，报播放错误: " + reason);
+            mMain.post(() -> {
+                if (mPlayerEventListener != null) mPlayerEventListener.onError();
+            });
+            return;
+        }
+        mGpuFallbackPending = true;
+        mMain.post(() -> {
+            try {
+                if (mMpv == null || mPath == null) return;
+                String api = null;
+                try { api = mMpv.getPropertyString("gpu-api"); } catch (Throwable ignored) {}
+                mGpuFallbackStage++;
+                sForceOpenGl = true;
+                if (mGpuFallbackStage >= 2) sForceGpuVo = true;
+                if (mGpuFallbackStage >= 2) mVo = "gpu"; // stage1 只切 api 保留用户 vo
+                long posMs = Math.max(0, mPositionMs);
+                PlaybackEventLog.log("MPV GPU context 失败自动回退 stage=" + mGpuFallbackStage
+                        + " fromApi=" + api + " to vo=" + mVo + " gpu-api=opengl"
+                        + " posMs=" + posMs + " reason=" + reason);
+                int rcApi = mMpv.setOptionString("gpu-api", "opengl");
+                mMpv.setPropertyString("gpu-api", "opengl");
+                mMpv.setPropertyString("vo", "null");
+                if (mSurface != null && mSurface.isValid()) {
+                    try { mMpv.attachSurface(mSurface); } catch (Throwable ignored) {}
+                }
+                mMpv.setPropertyString("vo", mVo);
+                mMpv.setPropertyString("vid", "auto");
+                PlaybackEventLog.log("MPV GPU 回退已切 vo=" + mMpv.getPropertyString("vo")
+                        + " gpu-api=" + mMpv.getPropertyString("gpu-api")
+                        + " rcApi=" + rcApi + "，按位置重载恢复视频轨");
+                // 视频轨已被 mpv 丢弃（vid=no），只切 vo 不一定重新选轨，重载最稳
+                mSuppressNextPrepared = true;
+                mRenderingStarted = false;
+                mCompletionFired = false;
+                mLoadStartElapsedMs = android.os.SystemClock.elapsedRealtime();
+                boolean hls = isHlsSource();
+                mMpv.setOptionString("demuxer-lavf-format", hls ? "hls" : "");
+                java.util.List<String> opts = new java.util.ArrayList<>();
+                if (hls) opts.add("demuxer-lavf-format=hls");
+                if (posMs > 0 && !isLive()) opts.add("start=" + (posMs / 1000.0));
+                int rcLoad = opts.isEmpty()
+                        ? mMpv.commandWithResult(new String[]{"loadfile", mPath, "replace"})
+                        : mMpv.commandWithResult(new String[]{"loadfile", mPath, "replace", "-1",
+                                String.join(",", opts)});
+                mMpv.setPropertyBoolean("pause", false);
+                PlaybackEventLog.log("MPV GPU 回退重载 rc=" + rcLoad + " opts=" + opts);
+            } catch (Throwable error) {
+                PlaybackEventLog.log("MPV GPU 回退失败: " + error);
+                if (mPlayerEventListener != null) mPlayerEventListener.onError();
+            } finally {
+                mGpuFallbackPending = false;
+            }
+        });
     }
 
     // --- MPVLib.EventObserver (called on mpv event thread) ---
@@ -1006,7 +1094,15 @@ public class MpvPlayer extends AbstractPlayer
                     if (mSpeed != 1f) setSpeed(mSpeed);
                     PlaybackEventLog.log("MPV 起播就绪 fileLoadedMs="
                             + (android.os.SystemClock.elapsedRealtime() - mLoadStartElapsedMs));
-                    if (mPlayerEventListener != null) mPlayerEventListener.onPrepared();
+                    if (mSuppressNextPrepared) {
+                        mSuppressNextPrepared = false;
+                        PlaybackEventLog.log("MPV GPU 回退重载就绪（不重复报 onPrepared）vo="
+                                + mMpv.getPropertyString("vo")
+                                + " gpu-api=" + mMpv.getPropertyString("gpu-api")
+                                + " vid=" + mMpv.getPropertyString("vid"));
+                    } else if (mPlayerEventListener != null) {
+                        mPlayerEventListener.onPrepared();
+                    }
                 });
                 break;
             case MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART:
