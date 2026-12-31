@@ -89,6 +89,9 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private int mVideoDecodeMode;
     protected int dolbyVisionOutputPolicy;
     private final MobilePlaybackDiagnostics mDiagnostics = new MobilePlaybackDiagnostics();
+    // 系统 audiofx 六档（与 DSP 互斥，见 AudioFxManager）；随本播放器释放
+    private final xyz.doikki.videoplayer.player.AudioFxManager mAudioFx =
+            new xyz.doikki.videoplayer.player.AudioFxManager();
     private String mExternalPgsUri;
     private boolean mSelectExternalPgs;
     private boolean mIsIsoSource;
@@ -423,6 +426,18 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         mInternalPlayer.setMediaSource(mMediaSource, isLive() ? C.TIME_UNSET : getStartPosition());
         markStartPositionApplied();
         mInternalPlayer.prepare();
+        attachAudioFx();
+    }
+
+    /**
+     * 系统 audiofx 挂载：session 取 Media3 ExoPlayer.getAudioSessionId()
+     * （DefaultAudioSink 的 AudioTrack session，未建轨时为 0=UNSET）。
+     * prepare 时可能还没建轨，故就绪/轨道变化时再补调；AudioFxManager 幂等，
+     * 同 session 同档位重复调用无操作，session 变化（换轨重建 sink）自动重挂。
+     */
+    private void attachAudioFx() {
+        if (mInternalPlayer == null) return;
+        mAudioFx.attach(mInternalPlayer.getAudioSessionId(), "EXO");
     }
 
     @Override
@@ -482,6 +497,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void release() {
         mIsoProbeGeneration++;
         mIsoProbePending = false;
+        mAudioFx.release();
         if (mInternalPlayer != null) {
             mInternalPlayer.removeListener(this);
             mInternalPlayer.release();
@@ -572,6 +588,10 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void onPlaybackStateChanged(int playbackState) {
+        // 就绪/缓冲时 AudioTrack 多半已建，补挂 audiofx（prepare 时 session 可能还是 0）
+        if (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) {
+            attachAudioFx();
+        }
         PlaybackEventLog.log("播放状态 " + playbackStateName(playbackState)
                 + (mIsPreparing ? "（起播中）" : ""));
         if (mIsPreparing) {
@@ -616,6 +636,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void onTracksChanged(Tracks tracks) {
+        attachAudioFx();
         if (mSelectExternalPgs && trackSelector != null) {
             for (Tracks.Group group : tracks.getGroups()) {
                 for (int i = 0; i < group.length; i++) {

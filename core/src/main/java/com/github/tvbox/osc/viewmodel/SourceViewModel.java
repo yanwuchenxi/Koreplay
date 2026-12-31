@@ -28,6 +28,7 @@ import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.MD5;
+import com.github.tvbox.osc.util.SiteCacheStore;
 import com.github.tvbox.osc.util.thunder.Thunder;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -73,6 +74,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 import okhttp3.Call;
 
@@ -178,81 +180,362 @@ public class SourceViewModel extends ViewModel {
     }
 
     /**
-     * Spider 仍是单车道（同一源实例/Session 不能并发乱入），但队列分优先级：
-     * 用户正在等的分类/详情先跑，文件夹补封面这类后台探活排后面且可被清掉。
-     * 旧 FIFO 下一个聚合源一页 60 个空封面文件夹会把用户点击堵在几十个探活后面。
+     * Spider 按站分道执行器（参照 tvbox-mobile 的 SpiderExecutor 口径），
+     * 取代原全局单车道优先级队列：
+     * - 同站串行：每站一条单线程道，站内按优先级（前台先于后台）+ 提交序，
+     *   保住蜘蛛实例会话/内部状态不被同站并发污染（原单车道的立身之本）；
+     * - 站间并行：切 A→B 时 B 的 homeContent 立刻发车，不排在 A 的慢请求后面。
+     *   站道上限 10 条 LRU，只淘汰空闲道（无排队/在跑/重排等待），全忙时临时超限不丢任务；
+     * - 后台让行：后台任务（文件夹补封面/静默刷新/预热）全局最多 2 个并发，
+     *   信号量拿不到就延迟重排（300ms 起翻倍、封顶 2s、最多 30 轮后放弃并回调 onPurged），
+     *   不占着站道堵同站前台；
+     * - purgeLowPriority 语义保留：清掉所有道上未开始的后台任务（含重排等待中），
+     *   逐个回调 onPurged 让等待方立刻收尾，不挂满超时；
+     * - 无站信息的 execute()/submit()（旧插件、checkThunder 等）走通用道 "" 串行，
+     *   spThreadPool 字段类型保持 ExecutorService，老插件按旧描述符引用不炸。
+     *
+     * Python 源不在这里并行：Chaquopy 单解释器 + app.py 全局表无锁，
+     * 由 callSpider 的全局锁把 Python 调用串行化，非 Python 站才真正站间并行。
      */
     public static final class SpiderExecutor extends AbstractExecutorService {
+        private static final int PRIORITY_FOREGROUND = 0;
+        private static final int PRIORITY_BACKGROUND = 10;
+        private static final int MAX_LANES = 10;
+        private static final int MAX_BACKGROUND_RUNNING = 2;
+        private static final long BACKGROUND_RETRY_DELAY_MS = 300;
+        private static final long BACKGROUND_RETRY_MAX_DELAY_MS = 2000;
+        private static final int BACKGROUND_MAX_RETRIES = 30;
+        private static final String GENERIC_LANE = "";
+
         private static final class Task implements Runnable, Comparable<Task> {
+            final String siteKey;
             final int priority;
             final long sequence;
             final Runnable runnable;
             final Runnable onPurged;
-            Task(int priority, long sequence, Runnable runnable, Runnable onPurged) {
+            /** 所属道，入队时定死；active 计数靠它增减，恰好减一次（见状态机注释）。 */
+            Lane lane;
+            int attempts;
+            boolean started;
+            boolean purged;
+
+            Task(String siteKey, int priority, long sequence, Runnable runnable, Runnable onPurged) {
+                this.siteKey = siteKey;
                 this.priority = priority;
                 this.sequence = sequence;
                 this.runnable = runnable;
                 this.onPurged = onPurged;
             }
+
+            boolean isBackground() {
+                return priority > PRIORITY_FOREGROUND;
+            }
+
             @Override public void run() { runnable.run(); }
+
             @Override public int compareTo(Task other) {
                 int byPriority = Integer.compare(priority, other.priority);
                 return byPriority != 0 ? byPriority : Long.compare(sequence, other.sequence);
             }
         }
-        private final PriorityBlockingQueue<Task> queue = new PriorityBlockingQueue<>();
+
+        private final class Lane {
+            final String siteKey;
+            final PriorityBlockingQueue<Task> queue = new PriorityBlockingQueue<>();
+            /** 已入队未终结的任务数（排队+在跑+后台重排等待），0 才是可淘汰的空闲道。 */
+            final AtomicInteger active = new AtomicInteger();
+            volatile boolean stopped;
+            final Thread worker;
+
+            Lane(String siteKey) {
+                this.siteKey = siteKey;
+                worker = new Thread(() -> runLane(this),
+                        "yanplay-spider-" + (siteKey.isEmpty() ? "generic" : siteKey));
+                worker.setDaemon(true);
+                worker.start();
+            }
+        }
+
+        private final Object lock = new Object();
+        /** access-order LRU：get 即刷新最近使用，淘汰从最久未用开始找空闲道。 */
+        private final LinkedHashMap<String, Lane> lanes = new LinkedHashMap<>(16, 0.75f, true);
+        /** 未终结的后台任务（含重排等待中），purgeLowPriority 靠它全量清。 */
+        private final Set<Task> pendingBackground = ConcurrentHashMap.newKeySet();
+        private final java.util.concurrent.Semaphore backgroundSemaphore =
+                new java.util.concurrent.Semaphore(MAX_BACKGROUND_RUNNING);
+        private final java.util.concurrent.ScheduledExecutorService retryScheduler =
+                Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "yanplay-spider-bg-retry");
+                    t.setDaemon(true);
+                    return t;
+                });
+        /**
+         * getFixUrl 等「提交后阻塞等结果」专用池：绝不能进站道（调用方可能正占着
+         * 某条道等它，同道自锁）。有界 4/8 + 队列 64，满时 CallerRuns 回落提交线程，
+         * Future 仍能完成、等待语义不变（同 tvbox-mobile 的 extendPool 口径）。
+         */
+        private final ExecutorService extendPool = new java.util.concurrent.ThreadPoolExecutor(
+                4, 8, 60L, TimeUnit.SECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<>(64),
+                r -> {
+                    Thread t = new Thread(r, "yanplay-spider-extend");
+                    t.setDaemon(true);
+                    return t;
+                },
+                new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
         private final AtomicLong sequence = new AtomicLong();
         private volatile boolean shutdown;
-        private final Thread worker = new Thread(() -> {
-            while (!shutdown || !queue.isEmpty()) {
-                try {
-                    queue.take().run();
-                } catch (InterruptedException e) {
-                    if (shutdown) return;
-                } catch (Throwable ignored) {
-                    // 单个 Spider 任务异常不能杀死整条车道
-                }
-            }
-        }, "yanplay-spider");
+
         SpiderExecutor() {
-            worker.setDaemon(true);
-            worker.start();
         }
-        @Override public void execute(Runnable command) { enqueue(command, 0, null); }
-        public void executeLowPriority(Runnable command, Runnable onPurged) { enqueue(command, 10, onPurged); }
-        private void enqueue(Runnable command, int priority, Runnable onPurged) {
+
+        /** 调用方阻塞等待结果的扩展文本拉取走独立池，不进站道。 */
+        public <T> Future<T> submitExtend(Callable<T> callable) {
+            return extendPool.submit(callable);
+        }
+
+        @Override public void execute(Runnable command) {
+            executeForeground(GENERIC_LANE, command);
+        }
+
+        /** 前台道：用户正在等的操作（当前站首页/分类/详情/播放）。 */
+        public void executeForeground(String siteKey, Runnable command) {
+            enqueue(newTask(siteKey, PRIORITY_FOREGROUND, command, null));
+        }
+
+        public Future<?> submitForeground(String siteKey, Runnable command) {
+            java.util.concurrent.FutureTask<Void> future =
+                    new java.util.concurrent.FutureTask<>(command, null);
+            executeForeground(siteKey, future);
+            return future;
+        }
+
+        /** 后台道：补封面/静默刷新/预热。同站排前台之后，全局并发上限 2。 */
+        public void executeBackground(String siteKey, Runnable command, Runnable onPurged) {
+            Task task = newTask(siteKey, PRIORITY_BACKGROUND, command, onPurged);
+            pendingBackground.add(task);
+            enqueue(task);
+        }
+
+        /** 旧入口保留：无站信息的后台任务走通用道。 */
+        public void executeLowPriority(Runnable command, Runnable onPurged) {
+            executeBackground(GENERIC_LANE, command, onPurged);
+        }
+
+        private Task newTask(String siteKey, int priority, Runnable command, Runnable onPurged) {
             if (command == null) throw new NullPointerException("command");
             if (shutdown) throw new java.util.concurrent.RejectedExecutionException("spider executor shutdown");
-            queue.offer(new Task(priority, sequence.getAndIncrement(), command, onPurged));
+            return new Task(siteKey == null ? GENERIC_LANE : siteKey, priority,
+                    sequence.getAndIncrement(), command, onPurged);
         }
-        /** 用户请求进队前清掉还没开始的后台探活，并回调等待方，别让它挂满超时。 */
+
+        private void enqueue(Task task) {
+            // 持 task 锁入队：与 purge 标记互斥，避免 purge 在入队前减计数（lane 尚空）
+            // 而入队后 active 多计一次、道永不空闲。锁序恒为 task -> lock。
+            synchronized (task) {
+                if (task.purged) return;
+                synchronized (lock) {
+                    Lane lane = laneForLocked(task.siteKey);
+                    task.lane = lane;
+                    lane.active.incrementAndGet();
+                    lane.queue.offer(task);
+                }
+            }
+        }
+
+        /** 后台重排再入队：active 计数已在首次入队时计过，不重复计；已被 purge 则跳过。 */
+        private void requeueBackground(Task task) {
+            synchronized (task) {
+                if (task.purged || task.started) return;
+                if (shutdown) {
+                    task.purged = true;
+                    finishCountLocked(task);
+                    pendingBackground.remove(task);
+                    runOnPurged(task);
+                    return;
+                }
+                // 道还在（active>0 不会被淘汰），直接回原道；持 task 锁与 purge 互斥
+                task.lane.queue.offer(task);
+            }
+        }
+
+        /** 调用方须持有 lock。只淘汰空闲道，全忙允许临时超限。 */
+        private Lane laneForLocked(String siteKey) {
+            Lane lane = lanes.get(siteKey);
+            if (lane != null && !lane.stopped) return lane;
+            if (lanes.size() >= MAX_LANES) {
+                Iterator<Map.Entry<String, Lane>> it = lanes.entrySet().iterator();
+                while (it.hasNext()) {
+                    Lane candidate = it.next().getValue();
+                    if (candidate.active.get() == 0 && candidate.queue.isEmpty()) {
+                        it.remove();
+                        candidate.stopped = true;
+                        candidate.worker.interrupt();
+                        break;
+                    }
+                }
+            }
+            Lane created = new Lane(siteKey);
+            lanes.put(siteKey, created);
+            return created;
+        }
+
+        private void runLane(Lane lane) {
+            while (!lane.stopped && !shutdown) {
+                Task task;
+                try {
+                    task = lane.queue.take();
+                } catch (InterruptedException e) {
+                    if (lane.stopped || shutdown) return;
+                    continue;
+                }
+                boolean run = false;
+                boolean reschedule = false;
+                synchronized (task) {
+                    if (task.purged) {
+                        // purge 时已减计数、已回调，这里直接丢弃
+                        continue;
+                    }
+                    if (task.isBackground() && !backgroundSemaphore.tryAcquire()) {
+                        if (task.attempts >= BACKGROUND_MAX_RETRIES) {
+                            task.purged = true;
+                            finishCountLocked(task);
+                            pendingBackground.remove(task);
+                            LOG.i("echo-spider bg give up key=" + task.siteKey
+                                    + " retries=" + task.attempts);
+                            runOnPurged(task);
+                            continue;
+                        }
+                        task.attempts++;
+                        reschedule = true;
+                    } else {
+                        task.started = true;
+                        run = true;
+                    }
+                }
+                if (reschedule) {
+                    long delay = Math.min(BACKGROUND_RETRY_MAX_DELAY_MS,
+                            BACKGROUND_RETRY_DELAY_MS << Math.min(task.attempts - 1, 3));
+                    try {
+                        retryScheduler.schedule(() -> requeueBackground(task), delay,
+                                TimeUnit.MILLISECONDS);
+                    } catch (java.util.concurrent.RejectedExecutionException e) {
+                        synchronized (task) {
+                            if (!task.purged && !task.started) {
+                                task.purged = true;
+                                finishCountLocked(task);
+                                pendingBackground.remove(task);
+                                runOnPurged(task);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if (!run) continue;
+                try {
+                    task.runnable.run();
+                } catch (Throwable ignored) {
+                    // 单个 Spider 任务异常不能杀死整条道
+                } finally {
+                    if (task.isBackground()) {
+                        backgroundSemaphore.release();
+                        pendingBackground.remove(task);
+                    }
+                    synchronized (task) {
+                        finishCountLocked(task);
+                    }
+                    // cancel(true) 的中断标记别毒下一任务的 future.get
+                    Thread.interrupted();
+                }
+            }
+        }
+
+        /** active 恰好减一次：终结路径（跑完/purge/放弃）互斥，由 synchronized(task) 保证。 */
+        private void finishCountLocked(Task task) {
+            if (task.lane != null) task.lane.active.decrementAndGet();
+        }
+
+        private void runOnPurged(Task task) {
+            if (task.onPurged != null) {
+                try { task.onPurged.run(); } catch (Throwable ignored) { }
+            }
+        }
+
+        /**
+         * 用户请求进队前清掉还没开始的后台任务（所有站，含重排等待中），
+         * 并回调等待方，别让它挂满超时。已在跑的不动。
+         */
         public int purgeLowPriority() {
             List<Task> purged = new ArrayList<>();
-            queue.removeIf(task -> {
-                if (task.priority > 0) purged.add(task);
-                return task.priority > 0;
-            });
-            for (Task task : purged) {
-                if (task.onPurged != null) {
-                    try { task.onPurged.run(); } catch (Throwable ignored) { }
+            for (Task task : pendingBackground) {
+                synchronized (task) {
+                    if (!task.started && !task.purged) {
+                        task.purged = true;
+                        finishCountLocked(task);
+                        purged.add(task);
+                    }
                 }
+            }
+            if (!purged.isEmpty()) {
+                pendingBackground.removeAll(purged);
+                synchronized (lock) {
+                    for (Lane lane : lanes.values()) {
+                        lane.queue.removeIf(task -> task.purged);
+                    }
+                }
+                for (Task task : purged) runOnPurged(task);
             }
             return purged.size();
         }
-        @Override public void shutdown() { shutdown = true; worker.interrupt(); }
+
+        @Override public void shutdown() {
+            shutdown = true;
+            retryScheduler.shutdown();
+            extendPool.shutdown();
+            synchronized (lock) {
+                for (Lane lane : lanes.values()) lane.worker.interrupt();
+            }
+        }
+
         @Override public List<Runnable> shutdownNow() {
             shutdown = true;
+            retryScheduler.shutdownNow();
+            extendPool.shutdownNow();
             List<Runnable> pending = new ArrayList<>();
-            Task task;
-            while ((task = queue.poll()) != null) pending.add(task.runnable);
-            worker.interrupt();
+            synchronized (lock) {
+                for (Lane lane : lanes.values()) {
+                    Task task;
+                    while ((task = lane.queue.poll()) != null) pending.add(task.runnable);
+                    lane.worker.interrupt();
+                }
+            }
             return pending;
         }
+
         @Override public boolean isShutdown() { return shutdown; }
-        @Override public boolean isTerminated() { return shutdown && !worker.isAlive(); }
-        @Override public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
-            long millis = unit.toMillis(timeout);
-            if (millis > 0) worker.join(millis);
+
+        @Override public boolean isTerminated() {
+            if (!shutdown) return false;
+            synchronized (lock) {
+                for (Lane lane : lanes.values()) {
+                    if (lane.worker.isAlive()) return false;
+                }
+            }
+            return true;
+        }
+
+        @Override public boolean awaitTermination(long timeout, TimeUnit unit)
+                throws InterruptedException {
+            long deadline = System.nanoTime() + unit.toNanos(timeout);
+            List<Thread> workers = new ArrayList<>();
+            synchronized (lock) {
+                for (Lane lane : lanes.values()) workers.add(lane.worker);
+            }
+            for (Thread worker : workers) {
+                long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                if (remainingMs <= 0) break;
+                worker.join(remainingMs);
+            }
             return isTerminated();
         }
     }
@@ -261,6 +544,59 @@ public class SourceViewModel extends ViewModel {
     // 字段类型保持 ExecutorService，老插件按旧描述符引用时不炸
     public static final ExecutorService spThreadPool = spiderExecutor;
     private static final ExecutorService httpPrepareThreadPool = Executors.newFixedThreadPool(3);
+
+    /**
+     * 蜘蛛调用统一入口：同站互斥 + Python 全局串行。
+     *
+     * Chaquopy 并发核查结论（pyramid/PythonLoader/PythonSpider/app.py）：
+     * - 单解释器（Python 3.10，GIL 在）：多 Java 线程调 PyObject 本身不会崩解释器，
+     *   阻塞 IO 时 GIL 释放，理论上可交错；但 app.py 的 gParam 全局表
+     *   （SpiderList/SpiderPath/SpiderParam）、sys.modules.pop+load_module、
+     *   requests Session 猴子补丁全无锁，两个 py 站并发 init/调用会互相污染，
+     *   源脚本自身的模块级状态更无保证。所以 Python 调用（getCSP 的 init 一并）
+     *   走全局公平锁串行化——py 站之间不并行，但也不再堵非 py 站（jar/js/node
+     *   各站实例独立，js 每实例一个 QuickJSContext），这正是分道的收益所在。
+     * - 同站锁兜住不走站道的直调路径（搜索/快速搜索在调用方线程同步执行、
+     *   push 详情解析），与站道内调用互斥，防同站实例并发乱入。
+     * 锁序恒为 同站锁 -> Python 锁；同线程重入（py 依赖源 init）靠 ReentrantLock 放行。
+     * 未覆盖：localProxy 由本地服务器线程直调 PythonSpider，不经这里（见汇报风险）。
+     */
+    private static final ReentrantLock PYTHON_LOCK = new ReentrantLock(true);
+    private static final ConcurrentHashMap<String, ReentrantLock> SITE_LOCKS = new ConcurrentHashMap<>();
+
+    private interface SpiderCall {
+        String run(Spider spider) throws Exception;
+    }
+
+    /** 与 ApiConfig.isPySite 同口径（该方法包内可见，这里复刻）：.py / csp_DbReader / py_ 前后缀。 */
+    private static boolean isPythonSite(SourceBean sourceBean) {
+        if (sourceBean == null) return false;
+        String api = sourceBean.getApi() == null ? "" : sourceBean.getApi();
+        if ("csp_DbReader".equals(api)) return true;
+        String lowerApi = api.toLowerCase();
+        if (lowerApi.contains(".py")) return true;
+        if (sourceBean.getType() != 3 || lowerApi.contains(".js")) return false;
+        String key = sourceBean.getKey() == null ? "" : sourceBean.getKey().toLowerCase();
+        return key.startsWith("py_") || key.endsWith("_py");
+    }
+
+    private static String callSpider(SourceBean sourceBean, SpiderCall call) throws Exception {
+        ReentrantLock siteLock = SITE_LOCKS.computeIfAbsent(
+                sourceBean.getKey(), k -> new ReentrantLock(true));
+        siteLock.lock();
+        try {
+            boolean python = isPythonSite(sourceBean);
+            if (python) PYTHON_LOCK.lock();
+            try {
+                Spider spider = ApiConfig.get().getCSP(sourceBean);
+                return call.run(spider);
+            } finally {
+                if (python) PYTHON_LOCK.unlock();
+            }
+        } finally {
+            siteLock.unlock();
+        }
+    }
 
     /** 分类不是播放：源配置 timeout 常用 15 秒给播放，聚合源进站判型要更久，下限抬到 30。 */
     private static int spiderCategoryTimeoutSeconds(SourceBean bean) {
@@ -290,11 +626,12 @@ public class SourceViewModel extends ViewModel {
         if (task != null) task.cancel(true);
     }
 
-    //homeContent缓存，最多存储5个sourceKey的AbsSortXml对象
-    private static final Map<String, AbsSortXml> sortCache = new LinkedHashMap<String, AbsSortXml>(5, 0.75f, true) {
+    //homeContent缓存：扩容 5→12 站并落盘（SiteCacheStore），杀进程重开仍可先上屏。
+    //按站并行后读写来自多条站道线程，访问一律 synchronized(sortCache)。
+    private static final Map<String, AbsSortXml> sortCache = new LinkedHashMap<String, AbsSortXml>(12, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Entry<String, AbsSortXml> eldest) {
-            return size() > 5;
+            return size() > 12;
         }
     };
 
@@ -306,17 +643,29 @@ public class SourceViewModel extends ViewModel {
             return;
         }
         if (!shouldBypassSortCache(sourceKey, sourceBean) && !hasActionSort(sortXml)) {
-            sortCache.put(sourceKey, sortXml);
+            synchronized (sortCache) {
+                sortCache.put(sourceKey, sortXml);
+            }
+            // 落盘异步写，下次冷启动/切回该站先上屏再静默刷新
+            SiteCacheStore.persistSort(sourceKey, sortXml);
         }
     }
 
     public static void clearSortCache(String sourceKey) {
-        sortCache.remove(sourceKey);
+        synchronized (sortCache) {
+            sortCache.remove(sourceKey);
+        }
+        // 失效口径与缓存一致：落盘文件一并清（长按重载/手动刷新走此路）
+        SiteCacheStore.invalidate(sourceKey);
     }
 
     public static void clearRuntimeCache() {
-        sortCache.clear();
+        synchronized (sortCache) {
+            sortCache.clear();
+        }
         extendCache.clear();
+        // 配置变更全量失效（落盘文件 + MRU 名单）
+        SiteCacheStore.invalidateAll();
     }
 
     private static AbsSortXml attachSortSource(String sourceKey, AbsSortXml sortXml) {
@@ -378,46 +727,154 @@ public class SourceViewModel extends ViewModel {
     }
 
 
+    // 前台切站代际：用户每次前台取分类 +1，预热任务以此判断「用户又切站了」并作废。
+    private static final AtomicInteger siteSwitchGeneration = new AtomicInteger();
+    /** 正在静默刷新的站（去重：同站不叠两份后台 homeContent）。 */
+    private static final Set<String> silentSortInFlight = ConcurrentHashMap.newKeySet();
+    /** 静默刷新节流：同站 60 秒内只刷一次，快速来回切站不反复打源（HTTP 站也受此约束）。 */
+    private static final ConcurrentHashMap<String, Long> lastSilentSortAt = new ConcurrentHashMap<>();
+
+    /** 结果投递闸门：静默刷新只回填缓存（内存+落盘），不投递 UI，页面无感、滚动不跳。 */
+    private void deliverSort(boolean silent, String sourceKey, AbsSortXml sortXml) {
+        if (!silent) {
+            postSortResult(sourceKey, sortXml);
+        }
+    }
+
+    private static boolean shouldUseCachedSort(AbsSortXml cached) {
+        if (cached == null) return false;
+        int homeRec = Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC);
+        return (homeRec != 1) || (cached.videoList != null && !cached.videoList.isEmpty());
+    }
+
     // homeContent
     public void getSort(final String sourceKey) {
+        getSortInternal(sourceKey, false);
+    }
+
+    /**
+     * 缓存先行：前台命中内存缓存先上屏 + 后台静默刷新；内存未命中异步读落盘缓存，
+     * 命中同样先上屏 + 静默刷新，未命中才走 fetchSort 取数。静默刷新（silent=true）
+     * 跳过一切缓存投递、只取数回填缓存，UI 完全无感（下次进入该站即新数据）。
+     */
+    private void getSortInternal(final String sourceKey, final boolean silent) {
         final long startedAt = System.currentTimeMillis();
-        LOG.trace("sort", sourceKey, null, "开始", "method=homeContent sourceKey=" + sourceKey);
+        LOG.trace("sort", sourceKey, null, "开始", "method=homeContent sourceKey=" + sourceKey + " silent=" + silent);
         if (sourceKey == null) {
-            LOG.trace("sort", null, null, "结束", "reason=sourceKey-null elapsedMs=" + (System.currentTimeMillis() - startedAt));
-            postSortResult(null, null);
+            deliverSort(silent, null, null);
             return;
         }
+        if (!silent) {
+            cancelSort(sourceKey);
+        }
 
-        cancelSort(sourceKey);
-
-        // 优先检查缓存
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         if (sourceBean == null) {
             LOG.i("echo--getSort-source-null--" + sourceKey);
-            postSortResult(sourceKey, null);
-            trace("sort", null, "结束", "reason=source-null elapsedMs=" + (System.currentTimeMillis() - startedAt));
+            deliverSort(silent, sourceKey, null);
+            if (silent) silentSortInFlight.remove(sourceKey);
             return;
         }
         trace("sort", sourceBean, "开始", "type=" + sourceBean.getType() + " api=" + safe(sourceBean.getApi()));
-        if(sourceBean.getName().length()<=3 && sourceBean.getName().endsWith("搜")){
-            postSortResult(sourceKey, null);
+        if (sourceBean.getName().length() <= 3 && sourceBean.getName().endsWith("搜")) {
+            deliverSort(silent, sourceKey, null);
+            if (silent) silentSortInFlight.remove(sourceKey);
             return;
         }
 
-        if (!shouldBypassSortCache(sourceKey, sourceBean)) {
-            AbsSortXml cached = sortCache.get(sourceKey);
-            if (cached != null) {
-                int homeRec = Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC);
-                boolean shouldUseCache = (homeRec != 1) || (cached.videoList != null && !cached.videoList.isEmpty());
-                if (shouldUseCache) {
+        if (!silent) {
+            // 用户前台切站：记录 MRU（预热名单来源）+ 代际推进（作废在途预热）
+            SiteCacheStore.recordMru(sourceKey);
+            siteSwitchGeneration.incrementAndGet();
+            if (!shouldBypassSortCache(sourceKey, sourceBean)) {
+                AbsSortXml cached;
+                synchronized (sortCache) {
+                    cached = sortCache.get(sourceKey);
+                }
+                if (shouldUseCachedSort(cached)) {
                     attachSortSource(sourceKey, cached);
                     postSortResult(sourceKey, cached);
-                    trace("sort", sourceBean, "缓存", summarizeSort(cached) + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
+                    trace("sort", sourceBean, "缓存上屏", summarizeSort(cached)
+                            + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
+                    refreshSortSilently(sourceKey);
+                    schedulePreheat(sourceKey);
                     return;
                 }
+                // 内存未命中 → 异步读盘（IO 线程，主线程零阻塞）；读盘期间用户切走，
+                // 结果带 sourceKey，观察方按 key 过滤，迟到投递不会串站。
+                SiteCacheStore.loadSortAsync(sourceKey, diskSort -> {
+                    SourceBean current = ApiConfig.get().getSource(sourceKey);
+                    if (shouldUseCachedSort(diskSort) && current != null
+                            && !shouldBypassSortCache(sourceKey, current)) {
+                        synchronized (sortCache) {
+                            sortCache.put(sourceKey, diskSort);
+                        }
+                        attachSortSource(sourceKey, diskSort);
+                        postSortResult(sourceKey, diskSort);
+                        trace("sort", current, "落盘缓存上屏", summarizeSort(diskSort));
+                        refreshSortSilently(sourceKey);
+                        schedulePreheat(sourceKey);
+                    } else if (current != null) {
+                        fetchSort(sourceKey, current, false, startedAt);
+                    } else {
+                        postSortResult(sourceKey, null);
+                    }
+                });
+                return;
             }
         }
+        fetchSort(sourceKey, sourceBean, silent, startedAt);
+    }
 
+    /** 后台静默刷新一个站的首页缓存：只回填缓存不投递 UI，同站去重。 */
+    private void refreshSortSilently(final String sourceKey) {
+        SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
+        if (sourceBean == null) return;
+        long now = System.currentTimeMillis();
+        Long last = lastSilentSortAt.get(sourceKey);
+        if (last != null && now - last < 60_000L) return;
+        lastSilentSortAt.put(sourceKey, now);
+        if (usesSpider(sourceBean) && !silentSortInFlight.add(sourceKey)) return;
+        getSortInternal(sourceKey, true);
+    }
+
+    /** 首页已上屏后延迟预热常用站：等用户落定再发车，不与当前站首屏抢资源。 */
+    private void schedulePreheat(final String currentKey) {
+        mainHandler.postDelayed(() -> preheatRecentSites(currentKey), 3_000L);
+    }
+
+    /**
+     * 常用站预热：对 MRU 最近 3 个站（排除当前站与已在内存缓存的站）后台预拉
+     * 首页数据进缓存（含蜘蛛 init），切过去直接缓存上屏。用户再次前台切站
+     * （代际变化）即作废未执行的预热，不与前台抢道；后台全局并发上限 2。
+     * 缓存上屏后由 schedulePreheat 延迟 3 秒自动触发；无 MRU 记录即空转。
+     */
+    public void preheatRecentSites(final String excludeKey) {
+        final int gen = siteSwitchGeneration.get();
+        int count = 0;
+        for (String key : SiteCacheStore.getMruKeys()) {
+            if (count >= 3) break;
+            if (key == null || key.equals(excludeKey)) continue;
+            synchronized (sortCache) {
+                if (sortCache.containsKey(key)) continue;
+            }
+            SourceBean bean = ApiConfig.get().getSource(key);
+            if (bean == null || shouldBypassSortCache(key, bean)) continue;
+            count++;
+            final String k = key;
+            spiderExecutor.executeBackground(k, () -> {
+                if (siteSwitchGeneration.get() != gen) return;
+                synchronized (sortCache) {
+                    if (sortCache.containsKey(k)) return;
+                }
+                refreshSortSilently(k);
+            }, null);
+        }
+    }
+
+    /** 真取数（原 getSort 的类型分支体）：silent 时只回填缓存、不投递 UI。 */
+    private void fetchSort(final String sourceKey, final SourceBean sourceBean,
+                           final boolean silent, final long startedAt) {
         final int type = sourceBean.getType();
         if (usesSpider(sourceBean)) {
             Runnable waitResponse = new Runnable() {
@@ -427,8 +884,7 @@ public class SourceViewModel extends ViewModel {
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() throws Exception {
-                            Spider sp = ApiConfig.get().getCSP(sourceBean);
-                            String json = sp.homeContent(true);
+                            String json = callSpider(sourceBean, sp -> sp.homeContent(true));
                             trace("sort", sourceBean, "原始返回 homeContent", json);
                             return json;
                         }
@@ -457,38 +913,45 @@ public class SourceViewModel extends ViewModel {
                                 AbsXml absXml = json(null, sortJson, sourceBean.getKey());
                                 if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
                                     sortXml.videoList = absXml.movie.videoList;
-                                    postSortResult(sourceKey, sortXml);
+                                    deliverSort(silent, sourceKey, sortXml);
                                     cacheSort(sourceKey, sortXml);
                                 } else {
-                                    getHomeRecList(sourceBean, null, new HomeRecCallback() {
+                                    getHomeRecList(sourceBean, null, silent, new HomeRecCallback() {
                                         @Override
                                         public void done(List<Movie.Video> videos) {
                                             sortXml.recommendFailed = videos == null;
                                             sortXml.videoList = videos;
-                                            postSortResult(sourceKey, sortXml);
+                                            deliverSort(silent, sourceKey, sortXml);
                                             cacheSort(sourceKey, sortXml);
                                         }
                                     });
                                 }
                             } else {
-                                postSortResult(sourceKey, sortXml);
+                                deliverSort(silent, sourceKey, sortXml);
                                 cacheSort(sourceKey, sortXml);
                             }
                         } else {
                             trace("sort", sourceBean, "结束", "result=null elapsedMs=" + (System.currentTimeMillis() - startedAt));
-                            postSortResult(sourceKey, null);
+                            deliverSort(silent, sourceKey, null);
                         }
                         try {
                             executor.shutdownNow();
                         } catch (Throwable th) {
                             th.printStackTrace();
                         }
+                        if (silent) silentSortInFlight.remove(sourceKey);
                     }
                 }
             };
-            spiderExecutor.purgeLowPriority();
-            Future<?> task = httpPrepareThreadPool.submit(waitResponse);
-            sortTasks.put(sourceKey, task);
+            if (silent) {
+                // 静默刷新走后台道（全局并发上限 2），被 purge 时清在飞标记，下次切站再刷
+                spiderExecutor.executeBackground(sourceKey, waitResponse,
+                        () -> silentSortInFlight.remove(sourceKey));
+            } else {
+                spiderExecutor.purgeLowPriority();
+                Future<?> task = spiderExecutor.submitForeground(sourceKey, waitResponse);
+                sortTasks.put(sourceKey, task);
+            }
         } else if (type == 0 || type == 1) {
             OkGo.<String>get(sourceBean.getApi())
                     .tag(sourceBean.getKey() + "_sort")
@@ -522,17 +985,17 @@ public class SourceViewModel extends ViewModel {
                                     ids.add(vod.id);
                                 }
                                 final AbsSortXml finalSortXml = sortXml;
-                                getHomeRecList(sourceBean, ids, new HomeRecCallback() {
+                                getHomeRecList(sourceBean, ids, silent, new HomeRecCallback() {
                                     @Override
                                     public void done(List<Movie.Video> videos) {
                                         finalSortXml.recommendFailed = videos == null;
                                         finalSortXml.videoList = videos;
-                                        postSortResult(sourceKey, finalSortXml);
+                                        deliverSort(silent, sourceKey, finalSortXml);
                                         cacheSort(sourceKey, finalSortXml);
                                     }
                                 });
                             } else {
-                                postSortResult(sourceKey, sortXml);
+                                deliverSort(silent, sourceKey, sortXml);
                                 cacheSort(sourceKey, sortXml);
                             }
                         }
@@ -541,7 +1004,7 @@ public class SourceViewModel extends ViewModel {
                         public void onError(Response<String> response) {
                             super.onError(response);
                             trace("sort", sourceBean, "异常", "http=" + response.code() + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
-                            postSortResult(sourceKey, null);
+                            deliverSort(silent, sourceKey, null);
                         }
                     });
         }else if (type == 4) {
@@ -581,10 +1044,10 @@ public class SourceViewModel extends ViewModel {
                                     }
                                     // Type 4 has no separate homeVideoContent endpoint here.
                                     // An empty recommendation list in its home response is valid.
-                                    postSortResult(sourceKey, sortXml);
+                                    deliverSort(silent, sourceKey, sortXml);
                                     cacheSort(sourceKey, sortXml);
                                 } else {
-                                    postSortResult(sourceKey, null);
+                                    deliverSort(silent, sourceKey, null);
                                 }
                             }
 
@@ -592,7 +1055,7 @@ public class SourceViewModel extends ViewModel {
                             public void onError(Response<String> response) {
                                 super.onError(response);
                                 trace("sort", sourceBean, "异常", "http=" + response.code() + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
-                                postSortResult(sourceKey, null);
+                                deliverSort(silent, sourceKey, null);
                             }
                         });
             }else {
@@ -605,7 +1068,7 @@ public class SourceViewModel extends ViewModel {
                     RemoteTVBox.post(sourceBean.getApi(), params, new okhttp3.Callback() {
                         @Override
                         public void onFailure(@NonNull Call call, IOException e) {
-                            postSortResult(sourceKey, null);
+                            deliverSort(silent, sourceKey, null);
                         }
 
                         @Override
@@ -620,16 +1083,16 @@ public class SourceViewModel extends ViewModel {
                                     sortXml.videoList = absXml.movie.videoList;
                                 }
                             }
-                            postSortResult(sourceKey, sortXml);
+                            deliverSort(silent, sourceKey, sortXml);
                             cacheSort(sourceKey, sortXml);
                         }
                     });
                 } catch (Exception ignored) {
-                    postSortResult(sourceKey, null);
+                    deliverSort(silent, sourceKey, null);
                 }
             }
         } else {
-            postSortResult(sourceKey, null);
+            deliverSort(silent, sourceKey, null);
         }
     }
     // categoryContent
@@ -648,15 +1111,15 @@ public class SourceViewModel extends ViewModel {
         int type = homeSourceBean.getType();
         if (usesSpider(homeSourceBean)) {
             spiderExecutor.purgeLowPriority();
-            Future<?> task = spThreadPool.submit(new Runnable() {
+            Future<?> task = spiderExecutor.submitForeground(homeSourceBean.getKey(), new Runnable() {
                 @Override
                 public void run() {
                     ExecutorService executor = Executors.newSingleThreadExecutor();
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() throws Exception {
-                            Spider sp = ApiConfig.get().getCSP(homeSourceBean);
-                            return sp.categoryContent(sortData.id, page + "", true, sortData.filterSelect);
+                            return callSpider(homeSourceBean,
+                                    sp -> sp.categoryContent(sortData.id, page + "", true, sortData.filterSelect));
                         }
                     });
                     String json = null;
@@ -824,8 +1287,8 @@ public class SourceViewModel extends ViewModel {
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() throws Exception {
-                            Spider sp = ApiConfig.get().getCSP(sourceBean);
-                            return sp.categoryContent(id, String.valueOf(pg), true, extendParams);
+                            return callSpider(sourceBean,
+                                    sp -> sp.categoryContent(id, String.valueOf(pg), true, extendParams));
                         }
                     });
                     String json = null;
@@ -846,14 +1309,14 @@ public class SourceViewModel extends ViewModel {
                 }
             };
             if (lowPriority) {
-                spiderExecutor.executeLowPriority(task, () -> {
+                spiderExecutor.executeBackground(sourceBean.getKey(), task, () -> {
                     AbsXml purged = new AbsXml();
                     purged.msg = "purged-low-priority";
                     listResult.postValue(purged);
                 });
             } else {
                 spiderExecutor.purgeLowPriority();
-                spThreadPool.execute(task);
+                spiderExecutor.executeForeground(sourceBean.getKey(), task);
             }
         } else if (type == 0 || type == 1) {
             GetRequest<String> request = OkGo.<String>get(sourceBean.getApi())
@@ -935,7 +1398,7 @@ public class SourceViewModel extends ViewModel {
         void done(List<Movie.Video> videos);
     }
 //    homeVideoContent
-    void getHomeRecList(SourceBean sourceBean, ArrayList<String> ids, HomeRecCallback callback) {
+    void getHomeRecList(SourceBean sourceBean, ArrayList<String> ids, boolean background, HomeRecCallback callback) {
         int type = sourceBean.getType();
         if (usesSpider(sourceBean)) {
             Runnable waitResponse = new Runnable() {
@@ -945,8 +1408,7 @@ public class SourceViewModel extends ViewModel {
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() throws Exception {
-                            Spider sp = ApiConfig.get().getCSP(sourceBean);
-                            String json = sp.homeVideoContent();
+                            String json = callSpider(sourceBean, sp -> sp.homeVideoContent());
                             trace("home-rec", sourceBean, "原始返回 homeVideoContent", json);
                             return json;
                         }
@@ -979,7 +1441,12 @@ public class SourceViewModel extends ViewModel {
                     }
                 }
             };
-            spThreadPool.execute(waitResponse);
+            if (background) {
+                spiderExecutor.executeBackground(sourceBean.getKey(), waitResponse,
+                        () -> callback.done(null));
+            } else {
+                spiderExecutor.executeForeground(sourceBean.getKey(), waitResponse);
+            }
         } else if (type == 0 || type == 1) {
             OkGo.<String>get(sourceBean.getApi())
                     .tag("detail")
@@ -1070,19 +1537,18 @@ public class SourceViewModel extends ViewModel {
         trace("detail", sourceBean, "开始", "type=" + sourceBean.getType() + " id=" + safe(id));
         int type = sourceBean.getType();
         if (usesSpider(sourceBean)) {
-            spThreadPool.execute(new Runnable() {
+            spiderExecutor.executeForeground(sourceBean.getKey(), new Runnable() {
                 @Override
                 public void run() {
                     ExecutorService executor = Executors.newSingleThreadExecutor();
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() {
-                            Spider sp = ApiConfig.get().getCSP(sourceBean);
                             List<String> ids = new ArrayList<>();
                             ids.add(id);
                             try {
                                 trace("detail", sourceBean, "请求 detailContent", "ids=" + id);
-                                return sp.detailContent(ids);
+                                return callSpider(sourceBean, sp -> sp.detailContent(ids));
                             } catch (Exception e) {
                                 LOG.i("echo--getDetail--error: " + e.getMessage());
                                 return "";
@@ -1229,12 +1695,11 @@ public class SourceViewModel extends ViewModel {
             return;
         }
         if (usesSpider(sourceBean)) {
-            spThreadPool.execute(new Runnable() {
+            spiderExecutor.executeForeground(sourceBean.getKey(), new Runnable() {
                 @Override
                 public void run() {
                     try {
-                        Spider sp = ApiConfig.get().getCSP(sourceBean);
-                        String json = sp.action(action);
+                        String json = callSpider(sourceBean, sp -> sp.action(action));
                         trace("action", sourceBean, "原始返回 action", json);
                         actionResult.postValue(TextUtils.isEmpty(json) ? null : new JSONObject(json));
                     } catch (Throwable th) {
@@ -1273,8 +1738,7 @@ public class SourceViewModel extends ViewModel {
         trace("search", sourceBean, "开始", "method=searchContent wd=" + safe(wd) + " quick=false requestTag=" + requestTag);
         if (usesSpider(sourceBean)) {
             try {
-                Spider sp = ApiConfig.get().getCSP(sourceBean);
-                String search = sp.searchContent(wd, false);
+                String search = callSpider(sourceBean, sp -> sp.searchContent(wd, false));
                 trace("search", sourceBean, "原始返回 searchContent", search);
                 if(!TextUtils.isEmpty(search)){
                     json(result, search, sourceBean.getKey(), searchToken);
@@ -1386,8 +1850,7 @@ public class SourceViewModel extends ViewModel {
         trace("quick-search", sourceBean, "开始", "method=searchContent wd=" + safe(wd) + " quick=true");
         if (usesSpider(sourceBean)) {
             try {
-                Spider sp = ApiConfig.get().getCSP(sourceBean);
-                String search = sp.searchContent(wd, true);
+                String search = callSpider(sourceBean, sp -> sp.searchContent(wd, true));
                 trace("quick-search", sourceBean, "原始返回 searchContent", search);
                 json(quickSearchResult, search, sourceBean.getKey(), searchToken);
             } catch (Throwable th) {
@@ -1512,18 +1975,18 @@ public class SourceViewModel extends ViewModel {
                 ? createDirectPlayResult(url, pushUrl, progressKey, subtitleKey, playFlag) : null;
         int type = sourceBean.getType();
         if (usesSpider(sourceBean)) {
-            spThreadPool.execute(new Runnable() {
+            spiderExecutor.executeForeground(sourceBean.getKey(), new Runnable() {
                 @Override
                 public void run() {
                     ExecutorService executor = Executors.newSingleThreadExecutor();
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() throws Exception {
-                            Spider sp = ApiConfig.get().getCSP(sourceBean);
                             if (TextUtils.isEmpty(requestUrl)) return "";
                             try {
                                 trace("play", sourceBean, "请求 playerContent", "flag=" + playFlag + " url=" + requestUrl);
-                                return sp.playerContent(playFlag, requestUrl, ApiConfig.get().getVipParseFlags());
+                                return callSpider(sourceBean, sp -> sp.playerContent(
+                                        playFlag, requestUrl, ApiConfig.get().getVipParseFlags()));
                             } catch (Exception e) {
                                 LOG.i("echo--getPlay--error: " + e.getMessage());
                                 return "";
@@ -1904,7 +2367,7 @@ public class SourceViewModel extends ViewModel {
             LOG.i("echo-getFixUrl Cache");
             return extendCache.get(key);
         }
-        Future<String> future = spThreadPool.submit(new Callable<String>() {
+        Future<String> future = spiderExecutor.submitExtend(new Callable<String>() {
             @Override
             public String call() {
                 String result = extend;
@@ -2122,7 +2585,7 @@ public class SourceViewModel extends ViewModel {
         if (usesSpider(source)) {
             List<String> ids = new ArrayList<>();
             ids.add(url);
-            data = json(null, ApiConfig.get().getCSP(source).detailContent(ids), source.getKey());
+            data = json(null, callSpider(source, sp -> sp.detailContent(ids)), source.getKey());
         } else if (source.getType() == 0 || source.getType() == 1 || source.getType() == 4) {
             GetRequest<String> request = OkGo.<String>get(source.getApi())
                     .params("ac", source.getType() == 0 ? "videolist" : "detail")

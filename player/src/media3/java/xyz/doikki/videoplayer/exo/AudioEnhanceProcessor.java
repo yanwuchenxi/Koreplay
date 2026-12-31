@@ -51,6 +51,17 @@ public class AudioEnhanceProcessor extends BaseAudioProcessor {
     private double limiterGain = 1;  // 限幅增益（线性）
 
     private void readPrefs() {
+        // 与系统 audiofx 互斥：audiofx 档位非 0 时 DSP 整体不生效（设置值保留，
+        // audiofx 选回关闭后下次起播自动恢复），避免 EQ/响度叠两遍
+        if (xyz.doikki.videoplayer.player.AudioFxManager.currentPreset()
+                != xyz.doikki.videoplayer.player.AudioFxManager.PRESET_OFF) {
+            mode = 0;
+            dialogue = false;
+            eqGains = null;
+            active = false;
+            PlaybackEventLog.log("音效增强 EXO DSP 已让位于系统 audiofx（互斥），本次不生效");
+            return;
+        }
         mode = clamp(prefInt("mobile_audio_mode", 0), 0, 2);
         dialogue = prefBool("mobile_audio_dialogue", false);
         int preset = clamp(prefInt("mobile_audio_eq_preset", 0), 0, 4);

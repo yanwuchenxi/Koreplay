@@ -199,6 +199,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     val mpvCas = remember(resetKey) { Pref(PlaybackPrefs.mpvCas) { PlaybackPrefs.mpvCas = it } }
     val mpvChroma = remember(resetKey) { Pref(PlaybackPrefs.mpvChroma) { PlaybackPrefs.mpvChroma = it } }
     val mpvDebandLevel = remember(resetKey) { Pref(PlaybackPrefs.mpvDebandLevel) { PlaybackPrefs.mpvDebandLevel = it } }
+    val audioFxPreset = remember(resetKey) { Pref(PlaybackPrefs.audioFxPreset) { PlaybackPrefs.audioFxPreset = it } }
     val audioMode = remember(resetKey) { Pref(PlaybackPrefs.audioMode) { PlaybackPrefs.audioMode = it } }
     val audioDialogue = remember(resetKey) { Pref(PlaybackPrefs.audioDialogue) { PlaybackPrefs.audioDialogue = it } }
     val audioEqPreset = remember(resetKey) { Pref(PlaybackPrefs.audioEqPreset) { PlaybackPrefs.audioEqPreset = it } }
@@ -210,6 +211,16 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     val mpvSaturation = remember(resetKey) { Pref(PlaybackPrefs.mpvSaturation) { PlaybackPrefs.mpvSaturation = it } }
     val mpvHue = remember(resetKey) { Pref(PlaybackPrefs.mpvHue) { PlaybackPrefs.mpvHue = it } }
     val mpvGamma = remember(resetKey) { Pref(PlaybackPrefs.mpvGamma) { PlaybackPrefs.mpvGamma = it } }
+    var hasPictureBackup by remember(resetKey) { mutableStateOf(PlaybackPrefs.hasMpvPictureBackup) }
+    // 臻彩/恢复直接改 PlaybackPrefs 五滑杆，同步回 Pref 驱动滑杆重组
+    fun syncPicturePrefs() {
+        mpvBrightness.set(PlaybackPrefs.mpvBrightness)
+        mpvContrast.set(PlaybackPrefs.mpvContrast)
+        mpvSaturation.set(PlaybackPrefs.mpvSaturation)
+        mpvHue.set(PlaybackPrefs.mpvHue)
+        mpvGamma.set(PlaybackPrefs.mpvGamma)
+        hasPictureBackup = PlaybackPrefs.hasMpvPictureBackup
+    }
     var showMpvConf by remember { mutableStateOf(false) }
     var mpvConfText by remember { mutableStateOf("") }
     val mpvConfFile = remember { java.io.File(context.filesDir, "mpv.conf") }
@@ -395,17 +406,43 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                     checked = mpvChroma.value,
                     onCheckedChange = mpvChroma::set,
                 )
-                SettingsBlock(title = "画面调节", hint = "0 为原样；下次起播生效") {
+                SettingsBlock(
+                    title = "画面调节",
+                    hint = "0 为原样；臻彩一键设亮度+1 / 对比+12 / 饱和+26（即亮度+0.01、对比×1.12、饱和×1.26），" +
+                        "应用前的值会备份可恢复，之后仍可手动微调；下次起播生效",
+                ) {
                     Column {
+                        val vividActive = mpvBrightness.value == PlaybackPrefs.MPV_VIVID_BRIGHTNESS &&
+                            mpvContrast.value == PlaybackPrefs.MPV_VIVID_CONTRAST &&
+                            mpvSaturation.value == PlaybackPrefs.MPV_VIVID_SATURATION &&
+                            mpvHue.value == 0 && mpvGamma.value == 0
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TextButton(
+                                onClick = {
+                                    PlaybackPrefs.applyMpvVivid()
+                                    syncPicturePrefs()
+                                    Toast.makeText(context, "已应用臻彩，下次起播生效", Toast.LENGTH_SHORT).show()
+                                },
+                                enabled = !vividActive,
+                            ) { Text(if (vividActive) "臻彩已启用" else "一键臻彩") }
+                            if (hasPictureBackup) {
+                                TextButton(onClick = {
+                                    if (PlaybackPrefs.restoreMpvPictureBeforeVivid()) {
+                                        syncPicturePrefs()
+                                        Toast.makeText(context, "已恢复臻彩前的画面调节", Toast.LENGTH_SHORT).show()
+                                    }
+                                }) { Text("恢复臻彩前") }
+                            }
+                            TextButton(onClick = {
+                                PlaybackPrefs.resetMpvPicture()
+                                syncPicturePrefs()
+                            }) { Text("重置画面调节") }
+                        }
                         SettingsSlider("亮度", "${mpvBrightness.value}", mpvBrightness.value.toFloat(), { mpvBrightness.set(it.toInt()) }, range = -100f..100f)
                         SettingsSlider("对比度", "${mpvContrast.value}", mpvContrast.value.toFloat(), { mpvContrast.set(it.toInt()) }, range = -100f..100f)
                         SettingsSlider("饱和度", "${mpvSaturation.value}", mpvSaturation.value.toFloat(), { mpvSaturation.set(it.toInt()) }, range = -100f..100f)
                         SettingsSlider("色调", "${mpvHue.value}", mpvHue.value.toFloat(), { mpvHue.set(it.toInt()) }, range = -100f..100f)
                         SettingsSlider("伽马", "${mpvGamma.value}", mpvGamma.value.toFloat(), { mpvGamma.set(it.toInt()) }, range = -100f..100f)
-                        TextButton(onClick = {
-                            PlaybackPrefs.resetMpvPicture()
-                            listOf(mpvBrightness, mpvContrast, mpvSaturation, mpvHue, mpvGamma).forEach { it.set(0) }
-                        }) { Text("重置画面调节") }
                     }
                 }
                 SettingsBlock(title = "mpv.conf 自定义", hint = "覆盖内置默认（必需项如 headers/TLS/HLS 放行不可覆盖）；下次起播生效") {
@@ -436,36 +473,70 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
 
         SettingsGroup(
             "音效增强",
-            footer = "EXO 内核走自研 DSP，MPV 内核走自编译 libmpv 的 lavfi 滤镜链，两边全功能。改动下次起播生效，默认全关。",
+            footer = "系统音效走 Android audiofx（均衡/低音/环绕/响度），EXO、MPV 都可用；" +
+                "MPV 需 audiotrack 输出，取不到音频 session 时自动跳过。系统音效与下方响度/对白/EQ 互斥：" +
+                "选了系统音效，下方不生效（设置值保留，选回「关闭」即恢复）。下方 EXO 走自研 DSP、" +
+                "MPV 走 lavfi 滤镜链。改动下次起播生效，默认全关。",
         ) {
-            SettingsBlock(title = "响度模式", hint = "夜间对白压爆点抬对白；响度归一让不同源音量一致（慢速调整）") {
+            val audioFxOn = audioFxPreset.value != 0
+            SettingsBlock(
+                title = "系统音效",
+                hint = listOf(
+                    "关闭：用下方响度/对白/EQ",
+                    "影院：低频垫底 + 轻环绕 + 响度提升",
+                    "重低音：低频拉满，适合外放和低音炮",
+                    "3D 环绕：虚拟环绕为主，耳机效果最明显",
+                    "HiFi：温和 V 形均衡，不加环绕",
+                    "人声：压低频抬中高频，对白更靠前",
+                )[audioFxPreset.value],
+            ) {
+                SettingsChoices(
+                    listOf(0 to "关闭", 1 to "影院", 2 to "重低音", 3 to "3D 环绕", 4 to "HiFi", 5 to "人声"),
+                    audioFxPreset.value,
+                    { audioFxPreset.set(it) },
+                    columns = 3,
+                )
+            }
+            SettingsBlock(
+                title = "响度模式",
+                hint = if (audioFxOn) "系统音效已开启，本项不生效（互斥）"
+                    else "夜间对白压爆点抬对白；响度归一让不同源音量一致（慢速调整）",
+            ) {
                 SettingsChoices(
                     listOf(0 to "关", 1 to "夜间对白", 2 to "响度归一"),
                     audioMode.value,
                     { audioMode.set(it) },
+                    enabled = !audioFxOn,
                 )
             }
             SettingsSwitchRow(
                 title = "对白增强",
-                subtitle = "5.1 等多声道 downmix 时抬高中置对白，手机外放/耳机更听清",
+                subtitle = if (audioFxOn) "系统音效已开启，本项不生效（互斥）"
+                    else "5.1 等多声道 downmix 时抬高中置对白，手机外放/耳机更听清",
                 checked = audioDialogue.value,
+                enabled = !audioFxOn,
                 onCheckedChange = audioDialogue::set,
             )
-            SettingsBlock(title = "均衡器 EQ", hint = "预设或自定义五段增益（dB）", divider = audioEqPreset.value != 4) {
+            SettingsBlock(
+                title = "均衡器 EQ",
+                hint = if (audioFxOn) "系统音效已开启，本项不生效（互斥）" else "预设或自定义五段增益（dB）",
+                divider = audioEqPreset.value != 4,
+            ) {
                 SettingsChoices(
                     listOf(0 to "关", 1 to "低音", 2 to "人声", 3 to "明亮", 4 to "自定义"),
                     audioEqPreset.value,
                     { audioEqPreset.set(it) },
                     columns = 3,
+                    enabled = !audioFxOn,
                 )
             }
             if (audioEqPreset.value == 4) {
                 SettingsBlock(title = "自定义 EQ", hint = "60 / 230 / 910 / 3600 / 14000 Hz", divider = false) {
-                    Column {
+                    Column(modifier = Modifier.alpha(if (audioFxOn) 0.45f else 1f)) {
                         listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz").forEachIndexed { band, label ->
                             SettingsSlider(label, "${audioEqGains[band].value}dB",
                                 audioEqGains[band].value.toFloat(),
-                                { audioEqGains[band].set(it.toInt()) }, range = -12f..12f)
+                                { if (!audioFxOn) audioEqGains[band].set(it.toInt()) }, range = -12f..12f)
                         }
                     }
                 }

@@ -13,6 +13,7 @@ import com.orhanobut.hawk.Hawk;
 
 import dev.jdtech.mpv.MPVLib;
 import xyz.doikki.videoplayer.player.AbstractPlayer;
+import xyz.doikki.videoplayer.player.AudioFxManager;
 import xyz.doikki.videoplayer.player.PlaybackEventLog;
 
 /**
@@ -52,6 +53,12 @@ public class MpvPlayer extends AbstractPlayer
     private volatile long mBufferingStartElapsedMs;
     private volatile int mBufferingCount;
     private volatile double mCacheDurationSec;
+    // 系统 audiofx 六档（与 lavfi 音效互斥，见 AudioFxManager）
+    private final AudioFxManager mAudioFx = new AudioFxManager();
+    // 我们生成并下发给 audiotrack AO 的 sessionId（0=未生成/下发失败，audiofx 跳过）
+    private int mAudioFxSessionId;
+    private boolean mAudioFxSessionOptionOk;
+    private boolean mAudioFxSkipLogged;
 
     public MpvPlayer(Context context) {
         mAppContext = context.getApplicationContext();
@@ -129,6 +136,7 @@ public class MpvPlayer extends AbstractPlayer
         applyUserConf();
         // 必需项最后下发，mpv.conf 改不动：音频输出/窗口/keep-open（自动连播靠它）/
         // cache 与起播策略/TLS 系统CA/headers（起播时）/HLS lavf 放行
+        applyAudioFxSessionOption();
         mMpv.setOptionString("ao", "audiotrack,opensles");
         mMpv.setOptionString("force-window", "no");
         mMpv.setOptionString("keep-open", "yes");
@@ -341,6 +349,12 @@ public class MpvPlayer extends AbstractPlayer
      * 处理顺序与 EXO 一致：EQ → 动态（压缩/响度）→ 限幅。
      */
     private void applyAudioEnhance() {
+        // 与系统 audiofx 互斥：audiofx 档位非 0 时 lavfi 链与对白 downmix 都不下发
+        // （设置值保留，audiofx 选回关闭后下次起播自动恢复），避免叠两遍
+        if (AudioFxManager.currentPreset() != AudioFxManager.PRESET_OFF) {
+            PlaybackEventLog.log("MPV lavfi 音效已让位于系统 audiofx（互斥），本次不生效");
+            return;
+        }
         int mode = prefInt("mobile_audio_mode", 0);
         boolean dialogue = prefBool("mobile_audio_dialogue", false);
         int eq = prefInt("mobile_audio_eq_preset", 0);
@@ -373,6 +387,83 @@ public class MpvPlayer extends AbstractPlayer
             PlaybackEventLog.log("MPV 音效 lavfi mode=" + mode + " eq=" + eq
                     + " rc=" + rc + " af=" + af);
         }
+    }
+
+    /**
+     * 系统 audiofx 的 session 获取（MPV 侧）：mpv/JDTech 均不暴露 audiotrack AO
+     * 内部 AudioTrack 的 sessionId，只能反过来由我们生成 sessionId 并经
+     * audiotrack AO 的 session-id 选项下发，让 mpv 建轨时加入该 session，
+     * 效果器再挂同一 session。选项名在不同 libmpv 构建里有带/不带 ao- 前缀
+     * 两种形态，逐个试、rc&gt;=0 才算下发成功；都失败（或系统太旧生成不了
+     * session）就静默跳过 audiofx 并记日志，播放与 lavfi 互斥逻辑不受影响
+     * 之外不做任何兜底（挂到 mpv 没在用的 session 上只会假装生效）。
+     * sessionId 实例内只生成一次，reset/切集复用，避免效果器孤儿。
+     */
+    private void applyAudioFxSessionOption() {
+        if (AudioFxManager.currentPreset() == AudioFxManager.PRESET_OFF) {
+            mAudioFx.release();
+            return;
+        }
+        if (mAudioFxSessionId <= 0) {
+            if (android.os.Build.VERSION.SDK_INT < 21) {
+                PlaybackEventLog.log("MPV 系统 audiofx 跳过：Android <21 无法生成 audioSessionId");
+                return;
+            }
+            try {
+                android.media.AudioManager am = (android.media.AudioManager)
+                        mAppContext.getSystemService(Context.AUDIO_SERVICE);
+                mAudioFxSessionId = am != null ? am.generateAudioSessionId() : 0;
+            } catch (Throwable error) {
+                PlaybackEventLog.log("MPV 系统 audiofx 跳过：生成 audioSessionId 失败 " + error);
+                return;
+            }
+        }
+        if (mAudioFxSessionId <= 0) {
+            PlaybackEventLog.log("MPV 系统 audiofx 跳过：audioSessionId 生成无效");
+            return;
+        }
+        String value = String.valueOf(mAudioFxSessionId);
+        int rc = mMpv.setOptionString("audiotrack-session-id", value);
+        String used = "audiotrack-session-id";
+        if (rc < 0) {
+            rc = mMpv.setOptionString("ao-audiotrack-session-id", value);
+            used = "ao-audiotrack-session-id";
+        }
+        mAudioFxSessionOptionOk = rc >= 0;
+        if (mAudioFxSessionOptionOk) mAudioFxSkipLogged = false;
+        PlaybackEventLog.log("MPV 系统 audiofx session=" + mAudioFxSessionId
+                + " 选项=" + used + " rc=" + rc
+                + (mAudioFxSessionOptionOk ? "" : "，下发失败静默跳过挂载"));
+    }
+
+    /**
+     * 把 audiofx 挂到下发的 session。prepare 时预挂（效果器可先于 AudioTrack
+     * 存在），FILE_LOADED 时再补挂并核对 current-ao：若实际走 opensles
+     * 回退，session 不在那条链上，释放并跳过，不假装生效。
+     */
+    private void attachAudioFx(boolean checkAo) {
+        if (AudioFxManager.currentPreset() == AudioFxManager.PRESET_OFF) {
+            mAudioFx.release();
+            return;
+        }
+        if (!mAudioFxSessionOptionOk || mAudioFxSessionId <= 0) {
+            // 下发失败已记过日志；档位在播放器初始化后才打开时下发没跑过，这里补记一次
+            if (!mAudioFxSkipLogged) {
+                mAudioFxSkipLogged = true;
+                PlaybackEventLog.log("MPV 系统 audiofx 跳过：session 未下发成功，下次重建播放器时重试");
+            }
+            return;
+        }
+        if (checkAo && mMpv != null) {
+            String ao = null;
+            try { ao = mMpv.getPropertyString("current-ao"); } catch (Throwable ignored) {}
+            if (ao != null && !ao.isEmpty() && !ao.contains("audiotrack")) {
+                PlaybackEventLog.log("MPV 系统 audiofx 跳过：current-ao=" + ao + " 非 audiotrack");
+                mAudioFx.release();
+                return;
+            }
+        }
+        mAudioFx.attach(mAudioFxSessionId, "MPV");
     }
 
     /** EQ 预设增益（与 EXO AudioEnhanceProcessor 同表）；null = EQ 关。 */
@@ -414,7 +505,8 @@ public class MpvPlayer extends AbstractPlayer
         java.util.Set<String> blocked = new java.util.HashSet<>(java.util.Arrays.asList(
                 "ao","force-window","keep-open","cache","cache-pause-initial","config",
                 "load-scripts","ytdl","tls-verify","tls-ca-file","http-header-fields",
-                "user-agent","referrer","demuxer-lavf-o","demuxer-lavf-format","vo","gpu-context"));
+                "user-agent","referrer","demuxer-lavf-o","demuxer-lavf-format","vo","gpu-context",
+                "audiotrack-session-id","ao-audiotrack-session-id"));
         int applied = 0;
         try {
             java.util.List<String> lines = java.nio.file.Files.readAllLines(conf.toPath(),
@@ -630,6 +722,7 @@ public class MpvPlayer extends AbstractPlayer
         }
         PlaybackEventLog.log("MPV loadfile rc=" + rcLoad + " formatRc=" + rcFormat
                 + " fileOptions=" + fileOptions);
+        attachAudioFx(false);
         markStartPositionApplied();
     }
 
@@ -766,6 +859,7 @@ public class MpvPlayer extends AbstractPlayer
 
     @Override
     public void release() {
+        mAudioFx.release();
         final MPVLib mpv = mMpv;
         mMpv = null;
         mPlaying = false;
@@ -905,6 +999,7 @@ public class MpvPlayer extends AbstractPlayer
         switch (eventId) {
             case MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED:
                 mMain.post(() -> {
+                    attachAudioFx(true);
                     mPrepared = true;
                     mPlaying = true;
                     if (mLooping) setLooping(true);

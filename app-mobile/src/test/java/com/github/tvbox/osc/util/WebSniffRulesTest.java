@@ -187,6 +187,33 @@ public class WebSniffRulesTest {
         assertTrue(rules.isAd("https://tracker12/movie"));
     }
 
+    @Test public void builtInAdHostsStayActiveAndMergeWithConfiguredAds() {
+        WebSniffRules.load(null);
+        assertTrue(WebSniffRules.snapshot().isAd("https://hm.baidu.com/hm.js"));
+        assertTrue(WebSniffRules.snapshot().isAd("https://s9.cnzz.com/z_stat.php"));
+        WebSniffRules.load(new JsonArray(), new JsonArray());
+        assertTrue(WebSniffRules.snapshot().isAd("https://hm.baidu.com/hm.js"));
+        WebSniffRules.load(null, JsonParser.parseString("['ads.example']").getAsJsonArray());
+        WebSniffRules.Snapshot merged = WebSniffRules.snapshot();
+        assertTrue(merged.isAd("https://ads.example/ad.mp4"));
+        assertTrue(merged.isAd("https://hm.baidu.com/hm.js"));
+        // Switching configuration drops the previous config's ads, not the defaults.
+        WebSniffRules.load(null);
+        assertFalse(WebSniffRules.snapshot().isAd("https://ads.example/ad.mp4"));
+        assertTrue(WebSniffRules.snapshot().isAd("https://hm.baidu.com/hm.js"));
+    }
+
+    @Test public void adEntriesAreNormalizedToHostsAndCaseInsensitive() {
+        WebSniffRules.load(null, JsonParser.parseString(
+                "['HTTPS://Ads.Example:8443/banner.js','*.tracker.example','plain.example/']").getAsJsonArray());
+        WebSniffRules.Snapshot rules = WebSniffRules.snapshot();
+        assertTrue(rules.isAd("https://static.ADS.example/ad.mp4"));
+        assertTrue(rules.isAd("https://x.tracker.example/ad.mp4"));
+        assertTrue(rules.isAd("https://tracker.example/ad.mp4"));
+        assertTrue(rules.isAd("https://plain.example/ad.mp4"));
+        assertFalse(rules.isAd("https://cdn.example/movie.mp4"));
+    }
+
     private static WebSniffRules.Snapshot load(String json) {
         WebSniffRules.load(JsonParser.parseString(json).getAsJsonArray());
         return WebSniffRules.snapshot();

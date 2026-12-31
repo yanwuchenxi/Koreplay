@@ -7,10 +7,14 @@ import com.google.gson.JsonObject;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -21,11 +25,30 @@ import java.util.regex.PatternSyntaxException;
  * OR-between-groups semantics.
  */
 public final class WebSniffRules {
-    private static volatile Snapshot current = new Snapshot(Collections.emptyList(), Collections.emptyMap(), Collections.emptyList());
+    // Built-in ad hosts, mirroring the default list ApiConfig seeds into the legacy
+    // AdBlocker (tvbox-mobile behaviour): they stay active alongside whatever the
+    // current configuration's `ads` field adds, including before/without a config.
+    private static final List<String> DEFAULT_AD_HOSTS = Arrays.asList(
+            "mimg.0c1q0l.cn", "www.googletagmanager.com", "www.google-analytics.com", "mc.usihnbcq.cn",
+            "mg.g1mm3d.cn", "mscs.svaeuzh.cn", "cnzz.hhttm.top", "tp.vinuxhome.com",
+            "cnzz.mmstat.com", "www.baihuillq.com", "s23.cnzz.com", "z3.cnzz.com",
+            "c.cnzz.com", "stj.v1vo.top", "z12.cnzz.com", "img.mosflower.cn",
+            "tips.gamevvip.com", "ehwe.yhdtns.com", "xdn.cqqc3.com", "www.jixunkyy.cn",
+            "sp.chemacid.cn", "hm.baidu.com", "s9.cnzz.com", "z6.cnzz.com",
+            "um.cavuc.com", "mav.mavuz.com", "wofwk.aoidf3.com", "z5.cnzz.com",
+            "xc.hubeijieshikj.cn", "tj.tianwenhu.com", "xg.gars57.cn", "k.jinxiuzhilv.com",
+            "cdn.bootcss.com", "ppl.xunzhuo123.com", "xomk.jiangjunmh.top", "img.xunzhuo123.com",
+            "z1.cnzz.com", "s13.cnzz.com", "xg.huataisangao.cn", "z7.cnzz.com",
+            "z2.cnzz.com", "s96.cnzz.com", "q11.cnzz.com", "thy.dacedsfa.cn",
+            "xg.whsbpw.cn", "s19.cnzz.com", "z8.cnzz.com", "s4.cnzz.com",
+            "f5w.as12df.top", "ae01.alicdn.com", "www.92424.cn", "k.wudejia.com",
+            "vivovip.mmszxc.top", "qiu.xixiqiu.com", "cdnjs.hnfenxun.com", "cms.qdwght.com");
+    private static volatile Snapshot current = new Snapshot(Collections.emptyList(), Collections.emptyMap(), adExpressions(null));
 
     private WebSniffRules() {}
 
-    /** Passing null (including a configuration without rules) clears previous rules. */
+    /** Passing null (including a configuration without rules) clears previous rules;
+     *  ad hosts fall back to the built-in defaults instead of clearing. */
     public static void load(JsonArray values) {
         load(values, null);
     }
@@ -55,7 +78,7 @@ public final class WebSniffRules {
         for (Map.Entry<String, LegacyBuilder> entry : legacy.entrySet()) {
             builtLegacy.put(entry.getKey(), new LegacyRule(entry.getValue()));
         }
-        current = new Snapshot(modern, builtLegacy, expressions(strings(ads), false));
+        current = new Snapshot(modern, builtLegacy, adExpressions(strings(ads)));
     }
 
     public static Snapshot snapshot() {
@@ -75,7 +98,7 @@ public final class WebSniffRules {
 
         /** Ad host rules never match URL paths, queries, or nested player URLs. */
         public boolean isAd(String candidate) {
-            String host = host(candidate);
+            String host = host(candidate).toLowerCase(Locale.ROOT);
             return !host.isEmpty() && matches(ads, host, true);
         }
 
@@ -117,6 +140,50 @@ public final class WebSniffRules {
             for (ModernRule rule : modern) if (matches(rule.hosts, hosts, true)) return rule;
             return null;
         }
+    }
+
+    private static List<Expression> adExpressions(List<String> configured) {
+        Set<String> hosts = new LinkedHashSet<>(DEFAULT_AD_HOSTS);
+        if (configured != null) {
+            for (String value : configured) {
+                String host = normalizeAdHost(value);
+                if (!host.isEmpty()) hosts.add(host);
+            }
+        }
+        return expressions(new ArrayList<>(hosts), false);
+    }
+
+    /**
+     * Configuration `ads` entries are usually bare hosts, but some configs write a
+     * scheme, port, path or `*.` wildcard; those forms never match a bare host, so
+     * reduce plain entries to the host. Entries carrying regex syntax are kept
+     * verbatim (matching stays substring-or-whole-pattern, as in AdBlocker).
+     */
+    private static String normalizeAdHost(String value) {
+        String host = value.trim().toLowerCase(Locale.ROOT);
+        if (host.startsWith("*.")) host = host.substring(2);
+        for (int i = 0; i < host.length(); i++) {
+            if ("[](){}+?^$|\\*".indexOf(host.charAt(i)) >= 0) return host;
+        }
+        int scheme = host.indexOf("://");
+        if (scheme >= 0) host = host.substring(scheme + 3);
+        int path = host.length();
+        for (char separator : new char[]{'/', '?', '#'}) {
+            int index = host.indexOf(separator);
+            if (index >= 0) path = Math.min(path, index);
+        }
+        host = host.substring(0, path);
+        int port = host.lastIndexOf(':');
+        if (port > 0) {
+            boolean digits = port + 1 < host.length();
+            for (int i = port + 1; digits && i < host.length(); i++) {
+                digits = Character.isDigit(host.charAt(i));
+            }
+            if (digits) host = host.substring(0, port);
+        }
+        while (host.startsWith(".")) host = host.substring(1);
+        while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+        return host;
     }
 
     private static final class ModernRule {

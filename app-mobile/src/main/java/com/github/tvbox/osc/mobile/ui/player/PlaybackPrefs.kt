@@ -57,16 +57,20 @@ object PlaybackPrefs {
     private const val KEY_MPV_CAS = "mobile_mpv_cas"
     private const val KEY_MPV_CHROMA = "mobile_mpv_chroma"
     private const val KEY_MPV_DEBAND_LEVEL = "mobile_mpv_deband_level"
-    // 音效增强（EXO 走 Media3 DSP 处理器，MPV 仅原生 downmix；键名与处理器读取处一致）
+    // 音效增强（EXO 走 Media3 DSP、MPV 走 lavfi；键名与处理器读取处一致）。
+    // 系统 audiofx 与上面两套互斥：audiofx 档位非 0 时 DSP/lavfi 不生效（设置值保留，关掉即恢复）
     private const val KEY_AUDIO_MODE = "mobile_audio_mode"
     private const val KEY_AUDIO_DIALOGUE = "mobile_audio_dialogue"
     private const val KEY_AUDIO_EQ_PRESET = "mobile_audio_eq_preset"
     private const val KEY_AUDIO_EQ_GAINS = "mobile_audio_eq_gains"
+    private const val KEY_AUDIO_FX_PRESET = "mobile_audio_fx_preset"
     private const val KEY_MPV_BRIGHTNESS = "mobile_mpv_brightness"
     private const val KEY_MPV_CONTRAST = "mobile_mpv_contrast"
     private const val KEY_MPV_SATURATION = "mobile_mpv_saturation"
     private const val KEY_MPV_HUE = "mobile_mpv_hue"
     private const val KEY_MPV_GAMMA = "mobile_mpv_gamma"
+    // 一键臻彩前的五滑杆备份（"亮度,对比,饱和,色调,伽马"），供「恢复臻彩前」还原
+    private const val KEY_MPV_PICTURE_BACKUP = "mobile_mpv_picture_backup"
 
     const val STYLE_CLASSIC = 0
     const val STYLE_CINEMA = 1
@@ -422,6 +426,16 @@ object PlaybackPrefs {
         Hawk.put(KEY_AUDIO_EQ_GAINS, gains.joinToString(","))
     }
 
+    /**
+     * 系统音效 audiofx 六档：0 关（默认），1 影院，2 重低音，3 3D 环绕，4 HiFi，5 人声。
+     * 走 Android audiofx（Equalizer+BassBoost+Virtualizer+LoudnessEnhancer）挂播放器
+     * audioSessionId，参数表在 player 模块 AudioFxManager。与响度/对白/EQ 互斥：
+     * 本档非 0 时 EXO DSP 与 MPV lavfi 都不生效（值保留，选回「关」即恢复）。
+     */
+    var audioFxPreset: Int
+        get() = Hawk.get(KEY_AUDIO_FX_PRESET, 0).coerceIn(0, 5)
+        set(value) { Hawk.put(KEY_AUDIO_FX_PRESET, value.coerceIn(0, 5)) }
+
     // 画面调节（mpv brightness/contrast/saturation/hue/gamma，-100..100，0 为原样）
     var mpvBrightness: Int
         get() = Hawk.get(KEY_MPV_BRIGHTNESS, 0).coerceIn(-100, 100)
@@ -440,7 +454,61 @@ object PlaybackPrefs {
         set(v) { Hawk.put(KEY_MPV_GAMMA, v.coerceIn(-100, 100)) }
 
     fun resetMpvPicture() {
-        listOf(KEY_MPV_BRIGHTNESS,KEY_MPV_CONTRAST,KEY_MPV_SATURATION,KEY_MPV_HUE,KEY_MPV_GAMMA).forEach{Hawk.delete(it)}
+        listOf(KEY_MPV_BRIGHTNESS,KEY_MPV_CONTRAST,KEY_MPV_SATURATION,KEY_MPV_HUE,KEY_MPV_GAMMA,
+            KEY_MPV_PICTURE_BACKUP).forEach{Hawk.delete(it)}
+    }
+
+    /**
+     * 一键臻彩（MPV 画面预设）：亮度 +0.01、对比 ×1.12、饱和 ×1.26。
+     * 按 mpv 量纲校准：五滑杆 -100..100，0 为原样；brightness 是加性偏移
+     * （±100 ≈ ∓1.0 全黑/全白），contrast/saturation 是乘性系数 1+v/100
+     * （-100 时对比压平、饱和归零变灰阶）。故 +0.01→+1、×1.12→+12、×1.26→+26，
+     * 色调/伽马归 0。只是把五滑杆写成这组值，下次起播生效，之后仍可手动微调。
+     */
+    const val MPV_VIVID_BRIGHTNESS = 1
+    const val MPV_VIVID_CONTRAST = 12
+    const val MPV_VIVID_SATURATION = 26
+
+    /** 当前五滑杆是否正好是臻彩预设值（手动微调过即为 false） */
+    val mpvVividActive: Boolean
+        get() = mpvBrightness == MPV_VIVID_BRIGHTNESS && mpvContrast == MPV_VIVID_CONTRAST &&
+            mpvSaturation == MPV_VIVID_SATURATION && mpvHue == 0 && mpvGamma == 0
+
+    /** 是否有臻彩前备份可恢复 */
+    val hasMpvPictureBackup: Boolean
+        get() = Hawk.get<String?>(KEY_MPV_PICTURE_BACKUP, null) != null
+
+    /**
+     * 应用臻彩：先把当前五滑杆存备份（已是臻彩时不覆盖备份，避免连点把原值冲掉），
+     * 再写入预设值。
+     */
+    fun applyMpvVivid() {
+        if (!mpvVividActive) {
+            Hawk.put(KEY_MPV_PICTURE_BACKUP,
+                listOf(mpvBrightness, mpvContrast, mpvSaturation, mpvHue, mpvGamma).joinToString(","))
+        }
+        mpvBrightness = MPV_VIVID_BRIGHTNESS
+        mpvContrast = MPV_VIVID_CONTRAST
+        mpvSaturation = MPV_VIVID_SATURATION
+        mpvHue = 0
+        mpvGamma = 0
+    }
+
+    /** 恢复到臻彩前的五滑杆并清备份；无备份时返回 false（调用方走重置原样）。 */
+    fun restoreMpvPictureBeforeVivid(): Boolean {
+        val parts = Hawk.get<String?>(KEY_MPV_PICTURE_BACKUP, null)?.split(",") ?: return false
+        val values = parts.map { it.trim().toIntOrNull() }
+        if (values.size != 5 || values.any { it == null }) {
+            Hawk.delete(KEY_MPV_PICTURE_BACKUP)
+            return false
+        }
+        mpvBrightness = values[0]!!
+        mpvContrast = values[1]!!
+        mpvSaturation = values[2]!!
+        mpvHue = values[3]!!
+        mpvGamma = values[4]!!
+        Hawk.delete(KEY_MPV_PICTURE_BACKUP)
+        return true
     }
 
     fun reset() {
@@ -462,8 +530,9 @@ object PlaybackPrefs {
             KEY_MPV_HWDEC, KEY_MPV_RENDERER, KEY_MPV_SCALE,
             KEY_MPV_DEBAND, KEY_MPV_INTERPOLATION, KEY_MPV_CACHE, KEY_MPV_TLS_SKIP_VERIFY, KEY_MPV_ANIME4K,
             KEY_MPV_UPSCALE, KEY_MPV_CAS, KEY_MPV_CHROMA, KEY_MPV_DEBAND_LEVEL,
-            KEY_AUDIO_MODE, KEY_AUDIO_DIALOGUE, KEY_AUDIO_EQ_PRESET, KEY_AUDIO_EQ_GAINS,
+            KEY_AUDIO_MODE, KEY_AUDIO_DIALOGUE, KEY_AUDIO_EQ_PRESET, KEY_AUDIO_EQ_GAINS, KEY_AUDIO_FX_PRESET,
             KEY_MPV_BRIGHTNESS, KEY_MPV_CONTRAST, KEY_MPV_SATURATION, KEY_MPV_HUE, KEY_MPV_GAMMA,
+            KEY_MPV_PICTURE_BACKUP,
         ).forEach { Hawk.delete(it) }
         backgroundPlayState.value = false
         crossAreaMiniState.value = true
