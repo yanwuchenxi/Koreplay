@@ -1,6 +1,11 @@
 package xyz.doikki.videoplayer.player;
 
+import android.content.Context;
+import android.media.AudioManager;
 import android.media.audiofx.BassBoost;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
 import android.media.audiofx.Virtualizer;
@@ -23,7 +28,11 @@ import com.orhanobut.hawk.Hawk;
  * <p>容错：每个效果器独立 try/catch——个别机型缺 BassBoost/Virtualizer
  * 或 session 尚未就绪时只跳过该件并记日志，不影响播放与其余效果器。
  * sessionId &lt;= 0（未就绪/取不到）静默跳过并记日志，调用方在起播就绪后重试。
- * 实例随播放器走（EXO/MPV 各持一个），release() 在播放器释放时调用。
+ * 进程级单例 + 共享 session：跨集/跨内核复用同一 session 与效果器，
+ * 避免每集释放重建、在已出声的 AudioTrack 上瞬间全增益插入造成起播破音。
+ * 新挂载（换 session/档位）时增益从 0 用 400ms 斜坡升到目标；
+ * EQ 正增益按最大段归一化留余量防削波。播放器 release 不释放共享效果器，
+ * 档位关/换档时由 attach 处理。
  */
 public class AudioFxManager {
 
@@ -64,6 +73,36 @@ public class AudioFxManager {
             new Preset(new int[]{2, 1, 0, 1, 3}, 200, 0, 0),            // 4 HiFi：温和 V 形，不加环绕/响度
             new Preset(new int[]{-3, -1, 3, 4, 1}, 0, 0, 300),          // 5 人声：压低频抬中高频+响度
     };
+
+    private static final AudioFxManager SHARED = new AudioFxManager();
+    private static volatile int sSharedSessionId;
+
+    /** 进程级单例：EXO/MPV 共用，跨集不重建效果器 */
+    public static AudioFxManager shared() { return SHARED; }
+
+    /** 进程级共享 audioSessionId（只生成一次）；生成不了返回 0 */
+    public static int sharedSessionId(Context context) {
+        int id = sSharedSessionId;
+        if (id > 0) return id;
+        if (context == null || Build.VERSION.SDK_INT < 21) return 0;
+        try {
+            AudioManager am = (AudioManager) context.getApplicationContext()
+                    .getSystemService(Context.AUDIO_SERVICE);
+            id = am != null ? am.generateAudioSessionId() : 0;
+        } catch (Throwable ignored) { id = 0; }
+        if (id > 0) sSharedSessionId = id;
+        return id;
+    }
+
+    private static final int RAMP_STEPS = 8;
+    private static final long RAMP_STEP_MS = 50; // 8*50=400ms
+    private final Handler mRampHandler = new Handler(Looper.getMainLooper());
+    private int mRampGeneration;
+    // 斜坡目标（归一化后）
+    private short[] mTargetEqLevels;
+    private short mTargetBass;
+    private short mTargetVirt;
+    private int mTargetLoudMb;
 
     private Equalizer mEqualizer;
     private BassBoost mBassBoost;
@@ -126,6 +165,7 @@ public class AudioFxManager {
         if (any) {
             mAttachedSessionId = sessionId;
             mAttachedPreset = preset;
+            startRampLocked();
         }
         PlaybackEventLog.log("系统音效 " + source + " 档位=" + presetName(preset)
                 + " session=" + sessionId + " 挂载=" + (any ? "成功" : "全部失败，静默跳过")
@@ -139,11 +179,16 @@ public class AudioFxManager {
             Equalizer eq = new Equalizer(0, sessionId);
             short bands = eq.getNumberOfBands();
             short[] range = eq.getBandLevelRange(); // [min, max] mB
+            // 正增益归一化：整体下移最大正段（如 HiFi +3dB -> 最高段 0dB），留余量防削波
+            int headroomDb = 0;
+            for (int db : p.eqDb) headroomDb = Math.max(headroomDb, db);
+            mTargetEqLevels = new short[bands];
             for (short band = 0; band < bands; band++) {
                 int centerHz = eq.getCenterFreq(band) / 1000; // API 返回 mHz
-                int gainMb = p.eqDb[nearestBand(centerHz)] * 100;
+                int gainMb = (p.eqDb[nearestBand(centerHz)] - headroomDb) * 100;
                 gainMb = Math.max(range[0], Math.min(range[1], gainMb));
-                eq.setBandLevel(band, (short) gainMb);
+                mTargetEqLevels[band] = (short) gainMb;
+                eq.setBandLevel(band, (short) 0); // 斜坡起点，防插入瞬态
             }
             eq.setEnabled(true);
             mEqualizer = eq;
@@ -173,7 +218,8 @@ public class AudioFxManager {
         try {
             BassBoost bass = new BassBoost(0, sessionId);
             if (bass.getStrengthSupported()) {
-                bass.setStrength(p.bassStrength);
+                mTargetBass = p.bassStrength;
+                bass.setStrength((short) 0);
             }
             bass.setEnabled(true);
             mBassBoost = bass;
@@ -189,7 +235,8 @@ public class AudioFxManager {
         try {
             Virtualizer virt = new Virtualizer(0, sessionId);
             if (virt.getStrengthSupported()) {
-                virt.setStrength(p.virtualizerStrength);
+                mTargetVirt = p.virtualizerStrength;
+                virt.setStrength((short) 0);
             }
             virt.setEnabled(true);
             mVirtualizer = virt;
@@ -204,7 +251,8 @@ public class AudioFxManager {
         if (p.loudnessGainMb <= 0) return false;
         try {
             LoudnessEnhancer loud = new LoudnessEnhancer(sessionId);
-            loud.setTargetGain(p.loudnessGainMb);
+            mTargetLoudMb = p.loudnessGainMb;
+            loud.setTargetGain(0);
             loud.setEnabled(true);
             mLoudness = loud;
             return true;
@@ -214,12 +262,47 @@ public class AudioFxManager {
         }
     }
 
-    /** 释放全部效果器（播放器 release / 档位关闭 / 换 session 时） */
+    /** 增益斜坡：0 -> 目标，400ms 分 8 步；换档/释放时 generation 作废旧斜坡 */
+    private void startRampLocked() {
+        final int generation = ++mRampGeneration;
+        for (int step = 1; step <= RAMP_STEPS; step++) {
+            final float fraction = step / (float) RAMP_STEPS;
+            mRampHandler.postDelayed(() -> {
+                synchronized (AudioFxManager.this) {
+                    if (generation != mRampGeneration) return;
+                    applyRampLocked(fraction);
+                }
+            }, step * RAMP_STEP_MS);
+        }
+    }
+
+    private void applyRampLocked(float fraction) {
+        try {
+            if (mEqualizer != null && mTargetEqLevels != null) {
+                for (short band = 0; band < mTargetEqLevels.length; band++) {
+                    mEqualizer.setBandLevel(band, (short) Math.round(mTargetEqLevels[band] * fraction));
+                }
+            }
+        } catch (Throwable ignored) {}
+        try { if (mBassBoost != null && mBassBoost.getStrengthSupported()) mBassBoost.setStrength((short) Math.round(mTargetBass * fraction)); }
+        catch (Throwable ignored) {}
+        try { if (mVirtualizer != null && mVirtualizer.getStrengthSupported()) mVirtualizer.setStrength((short) Math.round(mTargetVirt * fraction)); }
+        catch (Throwable ignored) {}
+        try { if (mLoudness != null) mLoudness.setTargetGain(Math.round(mTargetLoudMb * fraction)); }
+        catch (Throwable ignored) {}
+    }
+
+    /** 释放全部效果器（档位关闭 / 换 session / 换档时；播放器 release 不调用，跨集复用） */
     public synchronized void release() {
         releaseLocked();
     }
 
     private void releaseLocked() {
+        mRampGeneration++;
+        mTargetEqLevels = null;
+        mTargetBass = 0;
+        mTargetVirt = 0;
+        mTargetLoudMb = 0;
         // 先 disable 再 release；任一失败不拦其余，防效果器残留在 session 上叠加
         try { if (mEqualizer != null) { mEqualizer.setEnabled(false); mEqualizer.release(); } }
         catch (Throwable ignored) {}

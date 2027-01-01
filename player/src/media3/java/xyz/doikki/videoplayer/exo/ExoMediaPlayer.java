@@ -89,9 +89,9 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private int mVideoDecodeMode;
     protected int dolbyVisionOutputPolicy;
     private final MobilePlaybackDiagnostics mDiagnostics = new MobilePlaybackDiagnostics();
-    // 系统 audiofx 六档（与 DSP 互斥，见 AudioFxManager）；随本播放器释放
+    // 系统 audiofx 六档（与 DSP 互斥，见 AudioFxManager）；进程级共享跨集复用
     private final xyz.doikki.videoplayer.player.AudioFxManager mAudioFx =
-            new xyz.doikki.videoplayer.player.AudioFxManager();
+            xyz.doikki.videoplayer.player.AudioFxManager.shared();
     private String mExternalPgsUri;
     private boolean mSelectExternalPgs;
     private boolean mIsIsoSource;
@@ -423,6 +423,18 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     private void prepareResolvedSource() {
         if (mInternalPlayer == null || mMediaSource == null) return;
+        // 起播前预挂：先把进程级共享 session 下发给播放器并挂好效果器，
+        // AudioTrack 建轨即加入已有效果器的 session，防已出声后插入破音
+        if (xyz.doikki.videoplayer.player.AudioFxManager.currentPreset()
+                != xyz.doikki.videoplayer.player.AudioFxManager.PRESET_OFF) {
+            int sessionId = xyz.doikki.videoplayer.player.AudioFxManager.sharedSessionId(mAppContext);
+            if (sessionId > 0) {
+                try { mInternalPlayer.setAudioSessionId(sessionId); } catch (Throwable ignored) {}
+                mAudioFx.attach(sessionId, "EXO");
+            }
+        } else {
+            mAudioFx.release();
+        }
         mInternalPlayer.setMediaSource(mMediaSource, isLive() ? C.TIME_UNSET : getStartPosition());
         markStartPositionApplied();
         mInternalPlayer.prepare();
@@ -497,7 +509,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void release() {
         mIsoProbeGeneration++;
         mIsoProbePending = false;
-        mAudioFx.release();
+        // 共享效果器不随播放器释放：跨集复用防每集重插破音；关档时 attach 释放
         if (mInternalPlayer != null) {
             mInternalPlayer.removeListener(this);
             mInternalPlayer.release();

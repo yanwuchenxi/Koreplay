@@ -54,7 +54,7 @@ public class MpvPlayer extends AbstractPlayer
     private volatile int mBufferingCount;
     private volatile double mCacheDurationSec;
     // 系统 audiofx 六档（与 lavfi 音效互斥，见 AudioFxManager）
-    private final AudioFxManager mAudioFx = new AudioFxManager();
+    private final AudioFxManager mAudioFx = AudioFxManager.shared(); // 进程级共享，跨集复用
     // 我们生成并下发给 audiotrack AO 的 sessionId（0=未生成/下发失败，audiofx 跳过）
     private int mAudioFxSessionId;
     private boolean mAudioFxSessionOptionOk;
@@ -422,18 +422,8 @@ public class MpvPlayer extends AbstractPlayer
             return;
         }
         if (mAudioFxSessionId <= 0) {
-            if (android.os.Build.VERSION.SDK_INT < 21) {
-                PlaybackEventLog.log("MPV 系统 audiofx 跳过：Android <21 无法生成 audioSessionId");
-                return;
-            }
-            try {
-                android.media.AudioManager am = (android.media.AudioManager)
-                        mAppContext.getSystemService(Context.AUDIO_SERVICE);
-                mAudioFxSessionId = am != null ? am.generateAudioSessionId() : 0;
-            } catch (Throwable error) {
-                PlaybackEventLog.log("MPV 系统 audiofx 跳过：生成 audioSessionId 失败 " + error);
-                return;
-            }
+            // 进程级共享 session：跨集/跨内核同一 session，效果器不重建不重插
+            mAudioFxSessionId = AudioFxManager.sharedSessionId(mAppContext);
         }
         if (mAudioFxSessionId <= 0) {
             PlaybackEventLog.log("MPV 系统 audiofx 跳过：audioSessionId 生成无效");
@@ -719,6 +709,7 @@ public class MpvPlayer extends AbstractPlayer
         try { applyHeaders(); } catch (Throwable ignored) {}
         mMpv.setPropertyBoolean("pause", false);
         long start = getStartPosition();
+        attachAudioFx(false); // 起播前预挂：效果器先于 AudioTrack 存在，防插入破音
         // 只记地址形态与头名，不记 query（中转 token）和头值
         boolean hls = isHlsSource();
         PlaybackEventLog.log("MPV loadfile " + urlShape(mPath)
@@ -742,7 +733,6 @@ public class MpvPlayer extends AbstractPlayer
         }
         PlaybackEventLog.log("MPV loadfile rc=" + rcLoad + " formatRc=" + rcFormat
                 + " fileOptions=" + fileOptions);
-        attachAudioFx(false);
         markStartPositionApplied();
     }
 
@@ -879,7 +869,7 @@ public class MpvPlayer extends AbstractPlayer
 
     @Override
     public void release() {
-        mAudioFx.release();
+        // 共享效果器不随播放器释放：跨集复用防每集重插破音；关档时 attach 释放
         final MPVLib mpv = mMpv;
         mMpv = null;
         mPlaying = false;
