@@ -52,7 +52,6 @@ class MobileApp : App() {
     override fun onCreate() {
         if (RestoreRestartActivity.isRestartProcess(this)) return
         if (ReleaseIntegrity.failure != null) return
-        if (!ReleaseIntegrity.initialize(this)) return
         ExecutionGuard.install { ReleaseIntegrity.requireCapability(it) }
         // VPM 模块运行时与 koreplugin 并行，初始化只读注册表，不主动加载模块入口。
         runCatching { com.github.tvbox.osc.mobile.plugins.vpm.VpmRuntime.init(this) }
