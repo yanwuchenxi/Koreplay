@@ -1618,7 +1618,8 @@ public class ApiConfig {
                 // 模块引擎异常时继续内置加载器，不弹窗。
             }
         }
-        if (sourceBean.getApi().endsWith(".js") || sourceBean.getApi().contains(".js?")){
+        String spiderApi = sourceBean.getSpiderApi();
+        if (spiderApi.endsWith(".js") || spiderApi.contains(".js?")){
             currentPyKey = "";
             return jsLoader().getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
         }
@@ -1954,7 +1955,7 @@ public class ApiConfig {
 
     public Object[] proxyLocal(Map<String, String> param) {
         SourceBean source = getCurrentProxySource(param);
-        String api = source.getApi();
+        String api = source.getSpiderApi();
 
         String siteKey = param.get("siteKey");
         String action = param.get("do");
@@ -2030,7 +2031,7 @@ public class ApiConfig {
 
     private Object[] proxyBySiteKey(SourceBean source, String siteKey, Map<String, String> param) {
         if (TextUtils.isEmpty(siteKey)) return null;
-        String api = source != null && siteKey.equals(source.getKey()) && source.getApi() != null ? source.getApi() : "";
+        String api = source != null && siteKey.equals(source.getKey()) ? source.getSpiderApi() : "";
         String ext = source != null ? source.getExt() : "";
         String jar = source != null ? source.getJar() : "";
         if (!isLiveSpiderApi(api)) {
@@ -2095,7 +2096,7 @@ public class ApiConfig {
 
     private String getCurrentPyKey() {
         SourceBean sourceBean = getCurrentProxySource(new HashMap<String, String>());
-        if (sourceBean.getApi().contains(".py")) {
+        if (sourceBean.getSpiderApi().contains(".py")) {
             if (!sourceBean.getKey().equals(currentPyKey)) {
                 currentPyKey = sourceBean.getKey();
                 pyLoader().getSpider(currentPyKey, sourceBean.getApi(), sourceBean.getExt());
@@ -2325,6 +2326,7 @@ public class ApiConfig {
 
     /** py 源判定：api 带 .py，或 type:3 且 key 是 py_ 前缀 / _py 后缀（155 源包口径） */
     static boolean isPySite(String key, int type, String api) {
+        if (type == 4) return false; // T4 remote API, .py in URL is not a local spider
         String a = api == null ? "" : api.toLowerCase();
         if (a.contains(".py")) return true;
         if (type != 3 || a.contains(".js")) return false;
